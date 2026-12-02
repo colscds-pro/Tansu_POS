@@ -169,13 +169,40 @@ const executeSupabaseOperation = async (
   }
 };
 
+const cleanCredential = (val?: string | null): string => {
+  const trimmed = (val || '').trim();
+  if (!trimmed || trimmed === 'undefined' || trimmed === 'null') return '';
+  return trimmed;
+};
+
+const normalizeSupabaseUrl = (rawUrl?: string | null): string => {
+  const cleaned = cleanCredential(rawUrl);
+  if (!cleaned) return '';
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.hostname === 'supabase.com') {
+      const match = parsed.pathname.match(/\/project\/([a-z0-9]+)/i);
+      if (match) return `https://${match[1]}.supabase.co`;
+    }
+    if (parsed.hostname.endsWith('.supabase.co') || parsed.hostname.endsWith('.supabase.in')) {
+      return parsed.origin;
+    }
+    const strippedPath = parsed.pathname
+      .replace(/\/(rest|auth|storage|realtime|functions)\/v1.*$/i, '')
+      .replace(/\/+$/, '');
+    return `${parsed.origin}${strippedPath}`;
+  } catch {
+    return cleaned.replace(/\/+$/, '');
+  }
+};
+
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const envUrl = (import.meta.env.VITE_SUPABASE_URL || '').trim();
-  const envKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
+  const envUrl = normalizeSupabaseUrl(import.meta.env.VITE_SUPABASE_URL);
+  const envKey = cleanCredential(import.meta.env.VITE_SUPABASE_ANON_KEY);
 
   const [cloudConfig, setCloudConfig] = useState(() => ({
-    url: envUrl || (localStorage.getItem(STORAGE_CLOUD_URL) || '').trim(),
-    key: envKey || (localStorage.getItem(STORAGE_CLOUD_KEY) || '').trim()
+    url: envUrl || normalizeSupabaseUrl(typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_CLOUD_URL) : ''),
+    key: envKey || cleanCredential(typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_CLOUD_KEY) : '')
   }));
 
   const [supabase, setSupabase] = useState<SupabaseClient | null>(null);
@@ -190,6 +217,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const isSyncingRef = useRef(false);
   const syncQueueRef = useRef<SyncQueueItem[]>(syncQueue);
   const supabaseRef = useRef<SupabaseClient | null>(supabase);
+  const isCloudConnectedRef = useRef(isCloudConnected);
 
   useEffect(() => {
     syncQueueRef.current = syncQueue;
@@ -199,6 +227,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     supabaseRef.current = supabase;
   }, [supabase]);
+
+  useEffect(() => {
+    isCloudConnectedRef.current = isCloudConnected;
+  }, [isCloudConnected]);
 
   // Persistent local cache initialization (loads immediately from localStorage before cloud fetch)
   const [products, setProducts] = useState<Product[]>(() => loadFromCache('products', PRODUCTS));
@@ -283,8 +315,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const client = supabaseRef.current;
     const online = typeof navigator !== 'undefined' ? navigator.onLine : true;
 
-    // Preserve FIFO if there are pending items or if offline/unconfigured
-    if (!online || !client || syncQueueRef.current.length > 0) {
+    // Preserve FIFO if there are pending items or if offline/not yet connected
+    if (!online || !client || !isCloudConnectedRef.current || syncQueueRef.current.length > 0) {
       enqueueSyncOperation(serializedOp);
       return;
     }
@@ -293,41 +325,86 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       await executeSupabaseOperation(client, serializedOp);
       setCloudError(null);
     } catch (err: any) {
+      console.error(`[Supabase Operation Error] table=${serializedOp.table} op=${serializedOp.operation}`, err);
       if (isNetworkFailure(err)) {
         enqueueSyncOperation(serializedOp);
       } else {
-        console.error('Supabase operation failed:', err);
-        setCloudError(err?.message || 'Cloud sync error.');
+        const msg = `[${serializedOp.table}/${serializedOp.operation}] ${err?.message || 'Cloud sync error.'}`;
+        setCloudError(msg);
+        alert(`Supabase menolak operasi (${serializedOp.table}): ${err?.message || 'Error tidak diketahui'}`);
       }
     }
   }, [enqueueSyncOperation]);
 
-  // Initialize Supabase Client
+  const verifyCloudConnection = useCallback(async (client: SupabaseClient): Promise<{ ok: boolean; errorMessage?: string }> => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setIsCloudConnected(false);
+      isCloudConnectedRef.current = false;
+      return { ok: false, errorMessage: 'Perangkat sedang offline.' };
+    }
+
+    try {
+      const { error } = await client.from('brand_config').select('id').limit(1);
+      if (error) {
+        console.error('[Supabase Connection Validation Failed]', error);
+        const msg = error.code === 'PGRST125'
+          ? `${error.message} — Pastikan Supabase URL hanya berupa https://<project-id>.supabase.co tanpa path tambahan.`
+          : (error.message || 'Gagal memvalidasi koneksi Supabase.');
+        setIsCloudConnected(false);
+        isCloudConnectedRef.current = false;
+        setCloudError(msg);
+        return { ok: false, errorMessage: msg };
+      }
+      setIsCloudConnected(true);
+      isCloudConnectedRef.current = true;
+      setCloudError(null);
+      return { ok: true };
+    } catch (err: any) {
+      console.error('[Supabase Connection Validation Exception]', err);
+      const msg = err?.message || 'Tidak dapat menjangkau server Supabase.';
+      setIsCloudConnected(false);
+      isCloudConnectedRef.current = false;
+      setCloudError(msg);
+      return { ok: false, errorMessage: msg };
+    }
+  }, []);
+
+  // Initialize Supabase Client (credentials only; isCloudConnected stays false until verified)
   useEffect(() => {
-    const cleanUrl = cloudConfig.url.trim();
-    const cleanKey = cloudConfig.key.trim();
+    const cleanUrl = normalizeSupabaseUrl(cloudConfig.url);
+    const cleanKey = cleanCredential(cloudConfig.key);
     if (cleanUrl && cleanKey) {
       if (!/^https?:\/\/.+/i.test(cleanUrl)) {
         setSupabase(null);
+        supabaseRef.current = null;
         setIsCloudConnected(false);
-        setCloudError("Invalid Supabase URL.");
+        isCloudConnectedRef.current = false;
+        setCloudError("URL Supabase tidak valid (harus diawali https:// atau http://).");
         setIsInitialLoading(false);
         return;
       }
       try {
         const client = createClient(cleanUrl, cleanKey);
         setSupabase(client);
-        setIsCloudConnected(true);
-        setCloudError(null);
-      } catch (e) {
-        setSupabase(null);
+        supabaseRef.current = client;
         setIsCloudConnected(false);
-        setCloudError("Database Connection Failed.");
+        isCloudConnectedRef.current = false;
+        setCloudError(null);
+      } catch (e: any) {
+        console.error('[Supabase Client Init Error]', e);
+        setSupabase(null);
+        supabaseRef.current = null;
+        setIsCloudConnected(false);
+        isCloudConnectedRef.current = false;
+        setCloudError(e?.message || "Database Connection Failed.");
         setIsInitialLoading(false);
       }
     } else {
       setSupabase(null);
+      supabaseRef.current = null;
       setIsCloudConnected(false);
+      isCloudConnectedRef.current = false;
+      setCloudError(null);
       setIsInitialLoading(false);
     }
   }, [cloudConfig]);
@@ -410,25 +487,46 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
-  const syncToCloud = useCallback(async () => {
-    const client = supabaseRef.current;
+  const processSyncQueue = useCallback(async (clientOverride?: SupabaseClient, showAlertsOnReject = false) => {
+    const client = clientOverride || supabaseRef.current;
     const online = typeof navigator !== 'undefined' ? navigator.onLine : true;
     setIsOnline(online);
 
-    if (!client || !online || isSyncingRef.current) return;
+    if (!client) {
+      if (showAlertsOnReject) {
+        alert('Kredensial Supabase belum dikonfigurasi. Atur di menu Maintenance atau .env.');
+      }
+      return;
+    }
+    if (!online) {
+      if (showAlertsOnReject) {
+        alert('Perangkat sedang offline. Antrean akan disinkronkan saat koneksi kembali online.');
+      }
+      return;
+    }
+    if (isSyncingRef.current) return;
 
     isSyncingRef.current = true;
     setIsSaving(true);
-    setCloudError(null);
 
     try {
+      if (!isCloudConnectedRef.current) {
+        const check = await verifyCloudConnection(client);
+        if (!check.ok) {
+          if (showAlertsOnReject && check.errorMessage) {
+            alert(`Koneksi Supabase gagal: ${check.errorMessage}`);
+          }
+          return;
+        }
+      }
+
       const queueSnapshot = [...syncQueueRef.current];
-      let hasNetworkInterruption = false;
+      let hasFailure = false;
 
       for (const item of queueSnapshot) {
         if (typeof navigator !== 'undefined' && !navigator.onLine) {
           setIsOnline(false);
-          hasNetworkInterruption = true;
+          hasFailure = true;
           break;
         }
 
@@ -439,51 +537,69 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           saveSyncQueue(remaining);
           setSyncQueue(remaining);
         } catch (err: any) {
+          console.error(`[Supabase Sync Error] table=${item.table} operation=${item.operation}`, err);
           if (isNetworkFailure(err)) {
-            hasNetworkInterruption = true;
+            const msg = err?.message || 'Koneksi jaringan ke Supabase gagal.';
+            setCloudError(msg);
+            setIsCloudConnected(false);
+            isCloudConnectedRef.current = false;
+            hasFailure = true;
             break;
+          } else if (String(err?.code) === '23505') {
+            console.warn(`[Supabase Sync] Duplicate key on ${item.table}, skipping duplicate item.`);
+            const remaining = syncQueueRef.current.filter(q => q.id !== item.id);
+            syncQueueRef.current = remaining;
+            saveSyncQueue(remaining);
+            setSyncQueue(remaining);
           } else {
-            // Non-network error (e.g. duplicate primary key or invalid row): log and keep/skip?
-            // Remove duplicate-key conflicts (23505) so queue isn't permanently blocked, otherwise surface error and stop
-            if (String(err?.code) === '23505') {
-              const remaining = syncQueueRef.current.filter(q => q.id !== item.id);
-              syncQueueRef.current = remaining;
-              saveSyncQueue(remaining);
-              setSyncQueue(remaining);
-            } else {
-              setCloudError(err?.message || 'Queue sync failed.');
-              hasNetworkInterruption = true;
-              break;
+            const msg = `[${item.table}/${item.operation}] ${err?.message || 'Ditolak oleh Supabase.'}`;
+            setCloudError(msg);
+            if (showAlertsOnReject) {
+              alert(`Supabase menolak sinkronisasi:\n${msg}${err?.hint ? `\nHint: ${err.hint}` : ''}`);
             }
+            hasFailure = true;
+            break;
           }
         }
       }
 
-      if (!hasNetworkInterruption && syncQueueRef.current.length === 0) {
+      if (!hasFailure && syncQueueRef.current.length === 0) {
+        setCloudError(null);
         await fetchFromCloud();
       }
     } finally {
       isSyncingRef.current = false;
       setIsSaving(false);
     }
-  }, [fetchFromCloud]);
+  }, [fetchFromCloud, verifyCloudConnection]);
 
-  // Background initial sync once Supabase is ready and browser is online
+  const syncToCloud = useCallback(async () => {
+    await processSyncQueue(undefined, true);
+  }, [processSyncQueue]);
+
+  // Real connection validation on init -> auto-process sync queue & fetchFromCloud
   useEffect(() => {
     if (!supabase) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-    if (syncQueueRef.current.length > 0) {
-      syncToCloud();
-    } else {
-      fetchFromCloud();
-    }
-  }, [supabase, syncToCloud, fetchFromCloud]);
+
+    let cancelled = false;
+    (async () => {
+      const check = await verifyCloudConnection(supabase);
+      if (!cancelled && check.ok) {
+        await processSyncQueue(supabase, false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [supabase, verifyCloudConnection, processSyncQueue]);
 
   // Listen for online/offline browser network events
   useEffect(() => {
     const handleOnline = () => {
       setIsOnline(true);
-      syncToCloud();
+      processSyncQueue(undefined, false);
     };
     const handleOffline = () => {
       setIsOnline(false);
@@ -495,12 +611,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, [syncToCloud]);
+  }, [processSyncQueue]);
 
   const actions: AppActions = {
     saveCloudConfig: (url, key) => {
-      const cleanUrl = url.trim();
-      const cleanKey = key.trim();
+      const cleanUrl = normalizeSupabaseUrl(url);
+      const cleanKey = cleanCredential(key);
       if (cleanUrl && cleanKey) {
         localStorage.setItem(STORAGE_CLOUD_URL, cleanUrl);
         localStorage.setItem(STORAGE_CLOUD_KEY, cleanKey);

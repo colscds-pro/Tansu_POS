@@ -8,7 +8,7 @@ export const Maintenance: React.FC = () => {
     resetOutletData, resetGlobalData, 
     currentUser, outlets, brandConfig, updateBrandConfig,
     exportTableToCSV, resetAttendanceLogs, importCSVToTable,
-    cloudConfig, saveCloudConfig, isCloudConnected
+    cloudConfig, saveCloudConfig, isCloudConnected, cloudError, syncToCloud, pendingSyncCount, isSaving
   } = useApp();
   
   const [targetOutletId, setTargetOutletId] = useState('');
@@ -224,9 +224,25 @@ INSERT INTO brand_config (id, name, tagline, "primaryColor") VALUES ('global', '
                  <h3 className="text-xl font-black text-white uppercase tracking-tight">Cloud Instance Connection</h3>
                  <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">
                    Status: {isCloudConnected ? <span className="text-emerald-400 font-black">CONNECTED ✓</span> : <span className="text-rose-400 font-black">DISCONNECTED / LOCAL ONLY</span>}
+                   {pendingSyncCount > 0 && <span className="ml-2 text-amber-400 font-black">• {pendingSyncCount} ANTREAN BELUM TERSINKRON</span>}
                  </p>
               </div>
            </div>
+
+           {cloudError && (
+             <div className="mb-6 p-4 bg-rose-500/15 border border-rose-500/40 rounded-2xl relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-3">
+               <div className="text-[11px] font-bold text-rose-200 font-mono break-all">
+                 ⚠️ Error Supabase: {cloudError}
+               </div>
+               <button
+                 onClick={() => syncToCloud()}
+                 disabled={isSaving}
+                 className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-[9px] font-black uppercase tracking-widest shrink-0 disabled:opacity-50"
+               >
+                 {isSaving ? 'TESTING...' : 'TEST & SYNC ULANG'}
+               </button>
+             </div>
+           )}
 
            <div className="grid grid-cols-1 md:grid-cols-2 gap-8 relative z-10">
               <div className="space-y-6">

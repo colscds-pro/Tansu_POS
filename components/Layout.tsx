@@ -6,7 +6,7 @@ import { UserRole } from '../types';
 interface SidebarProps { activeTab: string; setActiveTab: (tab: string) => void; closeDrawer?: () => void; }
 
 const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, closeDrawer }) => {
-  const { currentUser, logout, stockRequests = [], stockTransfers = [], selectedOutletId, connectedPrinter, leaveRequests = [], brandConfig, isOnline, pendingSyncCount, isSaving, isCloudConnected, syncToCloud } = useApp();
+  const { currentUser, logout, stockRequests = [], stockTransfers = [], selectedOutletId, connectedPrinter, leaveRequests = [], brandConfig, isOnline, pendingSyncCount, isSaving, isCloudConnected, cloudError, syncToCloud } = useApp();
   
   if (!currentUser || !currentUser.permissions) return <div className="h-full bg-slate-900 animate-pulse"></div>;
 
@@ -98,7 +98,7 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, closeDrawer 
               {isSaving ? 'Syncing...' : !isOnline ? `Offline${pendingSyncCount > 0 ? ` • ${pendingSyncCount}` : ''}` : pendingSyncCount > 0 ? `${pendingSyncCount} Antrean` : 'Online'}
             </span>
           </div>
-          {isCloudConnected && isOnline && (
+          {isOnline && (isCloudConnected || pendingSyncCount > 0 || cloudError) && (
             <button
               onClick={() => syncToCloud()}
               disabled={isSaving}
@@ -184,13 +184,13 @@ export const Layout: React.FC<{ children: React.ReactNode; activeTab: string; se
                        : 'Online'}
                    </span>
                  </div>
-                 {isCloudConnected && isOnline && (pendingSyncCount > 0 || cloudError) && (
+                 {isOnline && (pendingSyncCount > 0 || cloudError || isCloudConnected) && (
                    <button
                      onClick={() => syncToCloud()}
                      disabled={isSaving}
                      className="text-[8px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full bg-slate-900 text-white hover:bg-slate-700 transition-colors disabled:opacity-50"
                    >
-                     {isSaving ? 'Syncing...' : 'Sync Sekarang'}
+                     {isSaving ? 'Syncing...' : pendingSyncCount > 0 || cloudError ? 'Sync Sekarang' : 'Sync'}
                    </button>
                  )}
                </div>

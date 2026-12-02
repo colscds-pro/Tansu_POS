@@ -18,8 +18,10 @@ root.render(
 // Register Service Worker for PWA
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js')
-      .then(reg => console.log('MozzaBoy PWA Registered:', reg.scope))
-      .catch(err => console.log('MozzaBoy PWA Registration Failed:', err));
+    navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' })
+      .then((reg) => {
+        reg.update().catch(() => {});
+      })
+      .catch((err) => console.warn('PWA Service Worker Registration Failed:', err));
   });
 }
