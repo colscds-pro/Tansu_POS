@@ -31,6 +31,10 @@ export const Maintenance: React.FC = () => {
   }, [brandConfig]);
 
   useEffect(() => {
+    setTempCloud(cloudConfig);
+  }, [cloudConfig]);
+
+  useEffect(() => {
     if (toast.type && toast.type !== 'info') {
       const timer = setTimeout(() => setToast({ message: '', type: null }), 5000);
       return () => clearTimeout(timer);
@@ -251,14 +255,20 @@ INSERT INTO brand_config (id, name, tagline, "primaryColor") VALUES ('global', '
               </div>
            </div>
 
-           <div className="mt-10 pt-8 border-t border-white/5 flex flex-col md:flex-row items-center gap-6">
+           <div className="mt-10 pt-8 border-t border-white/5 flex flex-col md:flex-row items-center gap-4">
               <button 
                 onClick={handleSaveCloud}
                 className="w-full md:w-auto px-12 py-5 bg-indigo-600 text-white rounded-3xl font-black text-xs uppercase tracking-[0.2em] shadow-xl hover:bg-indigo-500 transition-all active:scale-95"
               >
                 SAVE & RECONNECT ⚡
               </button>
-              <p className="text-[8px] text-slate-500 uppercase font-black italic max-w-sm text-center md:text-left">Perubahan membutuhkan restart aplikasi otomatis. Pastikan kredensial benar.</p>
+              <button 
+                onClick={() => saveCloudConfig('', '')}
+                className="w-full md:w-auto px-8 py-5 bg-white/5 text-slate-300 border border-white/10 rounded-3xl font-black text-xs uppercase tracking-[0.15em] hover:bg-rose-600/20 hover:text-rose-300 transition-all active:scale-95"
+              >
+                RESET LOKAL
+              </button>
+              <p className="text-[8px] text-slate-500 uppercase font-black italic max-w-sm text-center md:text-left">Prioritas utama menggunakan env (VITE_SUPABASE_*), dengan fallback ke localStorage dari form ini.</p>
            </div>
         </div>
 

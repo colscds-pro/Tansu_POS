@@ -170,12 +170,12 @@ const executeSupabaseOperation = async (
 };
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const envUrl = import.meta.env.VITE_SUPABASE_URL || '';
-  const envKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
+  const envUrl = (import.meta.env.VITE_SUPABASE_URL || '').trim();
+  const envKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim();
 
   const [cloudConfig, setCloudConfig] = useState(() => ({
-    url: envUrl || localStorage.getItem(STORAGE_CLOUD_URL) || '',
-    key: envKey || localStorage.getItem(STORAGE_CLOUD_KEY) || ''
+    url: envUrl || (localStorage.getItem(STORAGE_CLOUD_URL) || '').trim(),
+    key: envKey || (localStorage.getItem(STORAGE_CLOUD_KEY) || '').trim()
   }));
 
   const [supabase, setSupabase] = useState<SupabaseClient | null>(null);
@@ -304,13 +304,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Initialize Supabase Client
   useEffect(() => {
-    if (cloudConfig.url && cloudConfig.key) {
+    const cleanUrl = cloudConfig.url.trim();
+    const cleanKey = cloudConfig.key.trim();
+    if (cleanUrl && cleanKey) {
+      if (!/^https?:\/\/.+/i.test(cleanUrl)) {
+        setSupabase(null);
+        setIsCloudConnected(false);
+        setCloudError("Invalid Supabase URL.");
+        setIsInitialLoading(false);
+        return;
+      }
       try {
-        const client = createClient(cloudConfig.url, cloudConfig.key);
+        const client = createClient(cleanUrl, cleanKey);
         setSupabase(client);
         setIsCloudConnected(true);
         setCloudError(null);
       } catch (e) {
+        setSupabase(null);
+        setIsCloudConnected(false);
         setCloudError("Database Connection Failed.");
         setIsInitialLoading(false);
       }
@@ -488,9 +499,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const actions: AppActions = {
     saveCloudConfig: (url, key) => {
-      localStorage.setItem(STORAGE_CLOUD_URL, url);
-      localStorage.setItem(STORAGE_CLOUD_KEY, key);
-      setCloudConfig({ url, key });
+      const cleanUrl = url.trim();
+      const cleanKey = key.trim();
+      if (cleanUrl && cleanKey) {
+        localStorage.setItem(STORAGE_CLOUD_URL, cleanUrl);
+        localStorage.setItem(STORAGE_CLOUD_KEY, cleanKey);
+      } else {
+        localStorage.removeItem(STORAGE_CLOUD_URL);
+        localStorage.removeItem(STORAGE_CLOUD_KEY);
+      }
+      setCloudConfig({
+        url: envUrl || cleanUrl,
+        key: envKey || cleanKey
+      });
       window.location.reload();
     },
     fetchFromCloud,
