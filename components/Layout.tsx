@@ -6,7 +6,7 @@ import { UserRole } from '../types';
 interface SidebarProps { activeTab: string; setActiveTab: (tab: string) => void; closeDrawer?: () => void; }
 
 const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, closeDrawer }) => {
-  const { currentUser, logout, stockRequests = [], stockTransfers = [], selectedOutletId, connectedPrinter, leaveRequests = [], brandConfig } = useApp();
+  const { currentUser, logout, stockRequests = [], stockTransfers = [], selectedOutletId, connectedPrinter, leaveRequests = [], brandConfig, isOnline, pendingSyncCount, isSaving, isCloudConnected, syncToCloud } = useApp();
   
   if (!currentUser || !currentUser.permissions) return <div className="h-full bg-slate-900 animate-pulse"></div>;
 
@@ -91,6 +91,24 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, closeDrawer 
         })}
       </nav>
       <div className="p-4 border-t border-slate-800 bg-slate-900/50 shrink-0">
+        <div className="flex items-center justify-between gap-2 px-3 py-2 bg-slate-800/60 rounded-xl border border-slate-800 mb-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className={`w-2 h-2 rounded-full shrink-0 ${isSaving ? 'bg-indigo-400 animate-ping' : !isOnline || pendingSyncCount > 0 ? 'bg-amber-500' : 'bg-emerald-500'}`}></span>
+            <span className={`text-[9px] font-black uppercase tracking-wider truncate ${!isOnline || pendingSyncCount > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
+              {isSaving ? 'Syncing...' : !isOnline ? `Offline${pendingSyncCount > 0 ? ` • ${pendingSyncCount}` : ''}` : pendingSyncCount > 0 ? `${pendingSyncCount} Antrean` : 'Online'}
+            </span>
+          </div>
+          {isCloudConnected && isOnline && (
+            <button
+              onClick={() => syncToCloud()}
+              disabled={isSaving}
+              title="Sinkronisasi Manual"
+              className="text-[8px] font-black uppercase px-2 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-white transition-colors disabled:opacity-50 shrink-0"
+            >
+              {isSaving ? '...' : 'Sync'}
+            </button>
+          )}
+        </div>
         <div className="flex items-center gap-3 p-3 bg-slate-800/40 rounded-2xl border border-slate-800 mb-3">
           <div className="w-8 h-8 rounded-xl bg-slate-700 flex items-center justify-center text-[10px] font-black text-white uppercase">{currentUser.name.charAt(0)}</div>
           <div className="text-[9px] truncate flex-1">
@@ -105,7 +123,7 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, closeDrawer 
 };
 
 export const Layout: React.FC<{ children: React.ReactNode; activeTab: string; setActiveTab: (tab: string) => void }> = ({ children, activeTab, setActiveTab }) => {
-  const { outlets = [], selectedOutletId, switchOutlet, isSaving, isCloudConnected, currentUser, brandConfig, cloudError, syncToCloud } = useApp();
+  const { outlets = [], selectedOutletId, switchOutlet, isSaving, isCloudConnected, currentUser, brandConfig, cloudError, syncToCloud, isOnline, pendingSyncCount } = useApp();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   
   const assignedIds = currentUser?.assignedOutletIds || [];
@@ -133,11 +151,48 @@ export const Layout: React.FC<{ children: React.ReactNode; activeTab: string; se
                <h1 className="text-[12px] md:text-sm font-black text-slate-900 uppercase tracking-tighter leading-none">
                  {selectedOutletId === 'all' ? 'Network Hub' : (accessibleOutlets || []).find(o=>o.id===selectedOutletId)?.name || 'Outlet'}
                </h1>
-               <div className="flex items-center gap-1.5 mt-1">
-                 <div className={`w-1.5 h-1.5 rounded-full ${isSaving ? 'animate-pulse' : (isCloudConnected && !cloudError) ? 'bg-emerald-500' : 'bg-rose-500'}`} style={isSaving ? { backgroundColor: brandConfig.primaryColor } : {}}></div>
-                 <span onClick={() => cloudError && syncToCloud()} className={`text-[7px] font-black uppercase tracking-widest cursor-pointer ${cloudError ? 'text-rose-500 underline' : 'text-slate-400'}`}>
-                    {isSaving ? 'Syncing...' : cloudError ? 'Cloud Sync Failed (Retry?)' : 'Live System'}
-                 </span>
+               <div className="flex items-center gap-2 mt-1.5 flex-wrap">
+                 <div className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border ${
+                   isSaving
+                     ? 'bg-indigo-50 border-indigo-200 text-indigo-600'
+                     : !isOnline
+                     ? 'bg-amber-50 border-amber-200 text-amber-700'
+                     : pendingSyncCount > 0
+                     ? 'bg-amber-50 border-amber-200 text-amber-700'
+                     : cloudError
+                     ? 'bg-rose-50 border-rose-200 text-rose-600'
+                     : 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                 }`}>
+                   <span className={`w-1.5 h-1.5 rounded-full ${
+                     isSaving
+                       ? 'bg-indigo-500 animate-pulse'
+                       : !isOnline || pendingSyncCount > 0
+                       ? 'bg-amber-500 animate-pulse'
+                       : cloudError
+                       ? 'bg-rose-500'
+                       : 'bg-emerald-500'
+                   }`}></span>
+                   <span className="text-[8px] font-black uppercase tracking-wider">
+                     {isSaving
+                       ? 'Syncing...'
+                       : !isOnline
+                       ? `Offline Mode${pendingSyncCount > 0 ? ` - ${pendingSyncCount} antrean belum tersinkron` : ''}`
+                       : pendingSyncCount > 0
+                       ? `${pendingSyncCount} antrean belum tersinkron`
+                       : cloudError
+                       ? 'Sync Gagal'
+                       : 'Online'}
+                   </span>
+                 </div>
+                 {isCloudConnected && isOnline && (pendingSyncCount > 0 || cloudError) && (
+                   <button
+                     onClick={() => syncToCloud()}
+                     disabled={isSaving}
+                     className="text-[8px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full bg-slate-900 text-white hover:bg-slate-700 transition-colors disabled:opacity-50"
+                   >
+                     {isSaving ? 'Syncing...' : 'Sync Sekarang'}
+                   </button>
+                 )}
                </div>
              </div>
           </div>

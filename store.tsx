@@ -1,11 +1,11 @@
 
-import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { 
   Product, Category, InventoryItem, Transaction, Outlet, 
   CartItem, PaymentMethod, OrderStatus, UserRole, StaffMember, Permissions,
-  Customer, Expense, ExpenseType, DailyClosing, Purchase, StockTransfer, StockRequest, RequestStatus,
-  MembershipTier, BulkDiscountRule, InventoryItemType, ProductionRecord, Attendance, LeaveRequest,
+  Customer, Expense, ExpenseType, DailyClosing, Purchase, StockTransfer, StockRequest,
+  MembershipTier, BulkDiscountRule, ProductionRecord, Attendance, LeaveRequest,
   MenuSimulation, LoyaltyConfig, WIPRecipe, BrandConfig
 } from './types';
 import { PRODUCTS, INVENTORY_ITEMS, OUTLETS, INITIAL_STAFF } from './constants';
@@ -14,6 +14,18 @@ const STORAGE_USER_KEY = 'foodos_session_user';
 const STORAGE_OUTLET_KEY = 'foodos_active_outlet';
 const STORAGE_CLOUD_URL = 'foodos_supabase_url';
 const STORAGE_CLOUD_KEY = 'foodos_supabase_key';
+const STORAGE_SYNC_QUEUE = 'foodos_sync_queue';
+const CACHE_KEY_PREFIX = 'foodos_cache_';
+
+export interface SyncQueueItem {
+  id: string;
+  table: string;
+  operation: 'insert' | 'update' | 'upsert' | 'delete';
+  payload?: any;
+  matchColumn?: string;
+  matchValue?: any;
+  timestamp: string;
+}
 
 export const getPermissionsByRole = (role: UserRole): Permissions => {
   switch (role) {
@@ -31,11 +43,11 @@ export const getPermissionsByRole = (role: UserRole): Permissions => {
 export const getTodayDateString = () => new Date().toLocaleDateString('en-CA');
 
 interface AppState {
-  products: Product[]; categories: Category[]; inventory: InventoryItem[]; stockTransfers: StockTransfer[]; stockRequests: StockRequest[]; productionRecords: ProductionRecord[]; wipRecipes: WIPRecipe[]; transactions: Transaction[]; filteredTransactions: Transaction[]; outlets: Outlet[]; currentUser: StaffMember | null; isAuthenticated: boolean; loginTime: Date | null; cart: CartItem[]; staff: StaffMember[]; attendance: Attendance[]; leaveRequests: LeaveRequest[]; selectedOutletId: string; customers: Customer[]; selectedCustomerId: string | null; expenses: Expense[]; expenseTypes: ExpenseType[]; dailyClosings: DailyClosing[]; purchases: Purchase[]; connectedPrinter: any | null; membershipTiers: MembershipTier[]; bulkDiscounts: BulkDiscountRule[]; simulations: MenuSimulation[]; loyaltyConfig: LoyaltyConfig; brandConfig: BrandConfig; isSaving: boolean; isCloudConnected: boolean; isInitialLoading: boolean; cloudError: string | null; cloudConfig: { url: string; key: string };
+  products: Product[]; categories: Category[]; inventory: InventoryItem[]; stockTransfers: StockTransfer[]; stockRequests: StockRequest[]; productionRecords: ProductionRecord[]; wipRecipes: WIPRecipe[]; transactions: Transaction[]; filteredTransactions: Transaction[]; outlets: Outlet[]; currentUser: StaffMember | null; isAuthenticated: boolean; loginTime: Date | null; cart: CartItem[]; staff: StaffMember[]; attendance: Attendance[]; leaveRequests: LeaveRequest[]; selectedOutletId: string; customers: Customer[]; selectedCustomerId: string | null; expenses: Expense[]; expenseTypes: ExpenseType[]; dailyClosings: DailyClosing[]; purchases: Purchase[]; connectedPrinter: any | null; membershipTiers: MembershipTier[]; bulkDiscounts: BulkDiscountRule[]; simulations: MenuSimulation[]; loyaltyConfig: LoyaltyConfig; brandConfig: BrandConfig; isSaving: boolean; isCloudConnected: boolean; isInitialLoading: boolean; cloudError: string | null; cloudConfig: { url: string; key: string }; isOnline: boolean; pendingSyncCount: number;
 }
 
 interface AppActions {
-  login: (username: string, password?: string) => Promise<{ success: boolean; message?: string }>; logout: () => void; clearSession: () => void; switchOutlet: (id: string) => void; addToCart: (product: Product) => void; removeFromCart: (productId: string) => void; updateCartQuantity: (productId: string, delta: number) => void; clearCart: () => void; checkout: (paymentMethod: PaymentMethod, redeemPoints?: number, membershipDiscount?: number, bulkDiscount?: number) => Promise<void>; addStaff: (member: StaffMember) => Promise<void>; updateStaff: (member: StaffMember) => Promise<void>; deleteStaff: (id: string) => Promise<void>; clockIn: (lat?: number, lng?: number, notes?: string) => Promise<{ success: boolean; message?: string }>; clockOut: () => Promise<void>; submitLeave: (leave: any) => Promise<void>; updateLeaveStatus: (id: string, status: 'APPROVED' | 'REJECTED') => Promise<void>; addProduct: (product: Product) => Promise<void>; updateProduct: (product: Product) => Promise<void>; deleteProduct: (id: string) => Promise<void>; addInventoryItem: (item: any, outletIds?: string[]) => Promise<void>; updateInventoryItem: (item: InventoryItem) => Promise<void>; deleteInventoryItem: (id: string) => Promise<void>; performClosing: (actualCash: number, notes: string, openingBalance: number, shiftName: string) => Promise<void>; addPurchase: (purchase: { inventoryItemId: string; quantity: number; unitPrice: number; requestId?: string }) => Promise<void>; selectCustomer: (id: string | null) => void; addCustomer: (customer: any) => Promise<void>; updateCustomer: (customer: Customer) => Promise<void>; deleteCustomer: (id: string) => Promise<void>; addOutlet: (outlet: Outlet) => Promise<void>; updateOutlet: (outlet: Outlet) => Promise<void>; deleteOutlet: (id: string) => Promise<void>; setConnectedPrinter: (device: any) => void; processProduction: (data: { resultItemId: string; resultQuantity: number; components: { inventoryItemId: string; quantity: number }[] }) => Promise<void>; addWIPRecipe: (recipe: Omit<WIPRecipe, 'id'>) => Promise<void>; updateWIPRecipe: (recipe: WIPRecipe) => Promise<void>; deleteWIPRecipe: (id: string) => Promise<void>; transferStock: (from: string, to: string, item: string, qty: number) => Promise<void>; respondToTransfer: (id: string, status: 'ACCEPTED' | 'REJECTED') => Promise<void>; addMembershipTier: (tier: any) => Promise<void>; updateMembershipTier: (tier: any) => Promise<void>; deleteMembershipTier: (id: string) => Promise<void>; addBulkDiscount: (rule: any) => Promise<void>; updateBulkDiscount: (rule: any) => Promise<void>; deleteBulkDiscount: (id: string) => Promise<void>; saveSimulation: (sim: MenuSimulation) => Promise<void>; deleteSimulation: (id: string) => Promise<void>; updateLoyaltyConfig: (config: LoyaltyConfig) => Promise<void>; updateBrandConfig: (config: BrandConfig) => Promise<void>; resetOutletData: (outletId: string) => Promise<void>; voidTransaction: (txId: string) => Promise<void>; fetchFromCloud: () => Promise<void>; cloneOutletSetup: (fromOutletId: string, toOutletId: string) => Promise<void>; resetGlobalData: () => Promise<void>; resetAttendanceLogs: () => Promise<void>; syncToCloud: () => void; exportTableToCSV: (table: string) => void; importCSVToTable: (table: string, csv: string) => Promise<boolean>; addExpense: (expense: any) => Promise<void>; updateExpense: (id: string, d: Partial<Expense>) => Promise<void>; deleteExpense: (id: string) => Promise<void>; addExpenseType: (name: string) => Promise<void>; updateExpenseType: (id: string, name: string) => Promise<void>; deleteExpenseType: (id: string) => Promise<void>; addCategory: (name: string) => Promise<void>; updateCategory: (id: string, name: string) => Promise<void>; deleteCategory: (id: string) => Promise<void>; reorderCategories: (newList: Category[]) => Promise<void>;
+  login: (username: string, password?: string) => Promise<{ success: boolean; message?: string }>; logout: () => void; clearSession: () => void; switchOutlet: (id: string) => void; addToCart: (product: Product) => void; removeFromCart: (productId: string) => void; updateCartQuantity: (productId: string, delta: number) => void; clearCart: () => void; checkout: (paymentMethod: PaymentMethod, redeemPoints?: number, membershipDiscount?: number, bulkDiscount?: number) => Promise<void>; addStaff: (member: StaffMember) => Promise<void>; updateStaff: (member: StaffMember) => Promise<void>; deleteStaff: (id: string) => Promise<void>; clockIn: (lat?: number, lng?: number, notes?: string) => Promise<{ success: boolean; message?: string }>; clockOut: () => Promise<void>; submitLeave: (leave: any) => Promise<void>; updateLeaveStatus: (id: string, status: 'APPROVED' | 'REJECTED') => Promise<void>; addProduct: (product: Product) => Promise<void>; updateProduct: (product: Product) => Promise<void>; deleteProduct: (id: string) => Promise<void>; addInventoryItem: (item: any, outletIds?: string[]) => Promise<void>; updateInventoryItem: (item: InventoryItem) => Promise<void>; deleteInventoryItem: (id: string) => Promise<void>; performClosing: (actualCash: number, notes: string, openingBalance: number, shiftName: string) => Promise<void>; addPurchase: (purchase: { inventoryItemId: string; quantity: number; unitPrice: number; requestId?: string }) => Promise<void>; selectCustomer: (id: string | null) => void; addCustomer: (customer: any) => Promise<void>; updateCustomer: (customer: Customer) => Promise<void>; deleteCustomer: (id: string) => Promise<void>; addOutlet: (outlet: Outlet) => Promise<void>; updateOutlet: (outlet: Outlet) => Promise<void>; deleteOutlet: (id: string) => Promise<void>; setConnectedPrinter: (device: any) => void; processProduction: (data: { resultItemId: string; resultQuantity: number; components: { inventoryItemId: string; quantity: number }[] }) => Promise<void>; addWIPRecipe: (recipe: Omit<WIPRecipe, 'id'>) => Promise<void>; updateWIPRecipe: (recipe: WIPRecipe) => Promise<void>; deleteWIPRecipe: (id: string) => Promise<void>; transferStock: (from: string, to: string, item: string, qty: number) => Promise<void>; respondToTransfer: (id: string, status: 'ACCEPTED' | 'REJECTED') => Promise<void>; addMembershipTier: (tier: any) => Promise<void>; updateMembershipTier: (tier: any) => Promise<void>; deleteMembershipTier: (id: string) => Promise<void>; addBulkDiscount: (rule: any) => Promise<void>; updateBulkDiscount: (rule: any) => Promise<void>; deleteBulkDiscount: (id: string) => Promise<void>; saveSimulation: (sim: MenuSimulation) => Promise<void>; deleteSimulation: (id: string) => Promise<void>; updateLoyaltyConfig: (config: LoyaltyConfig) => Promise<void>; updateBrandConfig: (config: BrandConfig) => Promise<void>; resetOutletData: (outletId: string) => Promise<void>; voidTransaction: (txId: string) => Promise<void>; fetchFromCloud: () => Promise<void>; cloneOutletSetup: (fromOutletId: string, toOutletId: string) => Promise<void>; resetGlobalData: () => Promise<void>; resetAttendanceLogs: () => Promise<void>; syncToCloud: () => Promise<void>; exportTableToCSV: (table: string) => void; importCSVToTable: (table: string, csv: string) => Promise<boolean>; addExpense: (expense: any) => Promise<void>; updateExpense: (id: string, d: Partial<Expense>) => Promise<void>; deleteExpense: (id: string) => Promise<void>; addExpenseType: (name: string) => Promise<void>; updateExpenseType: (id: string, name: string) => Promise<void>; deleteExpenseType: (id: string) => Promise<void>; addCategory: (name: string) => Promise<void>; updateCategory: (id: string, name: string) => Promise<void>; deleteCategory: (id: string) => Promise<void>; reorderCategories: (newList: Category[]) => Promise<void>;
   saveCloudConfig: (url: string, key: string) => void;
 }
 
@@ -60,47 +72,190 @@ const hydrateDates = (obj: any): any => {
   return newObj;
 };
 
+const serializePayload = (obj: any): any => {
+  if (obj === undefined) return undefined;
+  return JSON.parse(JSON.stringify(obj));
+};
+
+const loadFromCache = <T,>(key: string, fallback: T): T => {
+  try {
+    const raw = localStorage.getItem(`${CACHE_KEY_PREFIX}${key}`);
+    if (raw === null) return fallback;
+    return hydrateDates(JSON.parse(raw)) as T;
+  } catch (e) {
+    return fallback;
+  }
+};
+
+const saveToCache = <T,>(key: string, data: T): void => {
+  try {
+    localStorage.setItem(`${CACHE_KEY_PREFIX}${key}`, JSON.stringify(data));
+  } catch (e) {
+    console.warn(`Failed to persist local cache for ${key}:`, e);
+  }
+};
+
+const loadSyncQueue = (): SyncQueueItem[] => {
+  try {
+    const raw = localStorage.getItem(STORAGE_SYNC_QUEUE);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) {
+    return [];
+  }
+};
+
+const saveSyncQueue = (queue: SyncQueueItem[]): void => {
+  try {
+    localStorage.setItem(STORAGE_SYNC_QUEUE, JSON.stringify(queue));
+  } catch (e) {
+    console.warn('Failed to persist sync queue:', e);
+  }
+};
+
+const isNetworkFailure = (err: any): boolean => {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return true;
+  if (!err) return false;
+  const msg = String(err.message || err.details || err).toLowerCase();
+  const code = String(err.code || '').toUpperCase();
+  if (
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('network request failed') ||
+    msg.includes('load failed') ||
+    msg.includes('err_internet_disconnected') ||
+    msg.includes('fetch') ||
+    msg.includes('timeout') ||
+    msg.includes('network')
+  ) {
+    return true;
+  }
+  if (err.name === 'TypeError' || err.status === 0 || (typeof err.status === 'number' && err.status >= 500)) {
+    return true;
+  }
+  if (code === '' && msg.includes('error')) {
+    return true;
+  }
+  return false;
+};
+
+const executeSupabaseOperation = async (
+  client: SupabaseClient,
+  item: Pick<SyncQueueItem, 'table' | 'operation' | 'payload' | 'matchColumn' | 'matchValue'>
+): Promise<void> => {
+  const { table, operation, payload, matchColumn, matchValue } = item;
+  if (operation === 'insert') {
+    const { error } = await client.from(table).insert(payload);
+    if (error) throw error;
+  } else if (operation === 'update') {
+    let query = client.from(table).update(payload);
+    if (matchColumn && matchValue !== undefined) {
+      query = query.eq(matchColumn, matchValue);
+    }
+    const { error } = await query;
+    if (error) throw error;
+  } else if (operation === 'upsert') {
+    const { error } = await client.from(table).upsert(payload);
+    if (error) throw error;
+  } else if (operation === 'delete') {
+    if (payload?.operator === 'neq' && matchColumn && matchValue !== undefined) {
+      const { error } = await client.from(table).delete().neq(matchColumn, matchValue);
+      if (error) throw error;
+    } else if (matchColumn && matchValue !== undefined) {
+      const { error } = await client.from(table).delete().eq(matchColumn, matchValue);
+      if (error) throw error;
+    }
+  }
+};
+
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const envUrl = import.meta.env.VITE_SUPABASE_URL || '';
+  const envKey = import.meta.env.VITE_SUPABASE_ANON_KEY || '';
+
   const [cloudConfig, setCloudConfig] = useState(() => ({
-    url: localStorage.getItem(STORAGE_CLOUD_URL) || '',
-    key: localStorage.getItem(STORAGE_CLOUD_KEY) || ''
+    url: envUrl || localStorage.getItem(STORAGE_CLOUD_URL) || '',
+    key: envKey || localStorage.getItem(STORAGE_CLOUD_KEY) || ''
   }));
 
   const [supabase, setSupabase] = useState<SupabaseClient | null>(null);
   const [isCloudConnected, setIsCloudConnected] = useState(false);
-  const [isInitialLoading, setIsInitialLoading] = useState(true);
+  const [isInitialLoading, setIsInitialLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [cloudError, setCloudError] = useState<string | null>(null);
-  const isFirstLoadRef = useRef(true);
+  const [isOnline, setIsOnline] = useState<boolean>(() => typeof navigator !== 'undefined' ? navigator.onLine : true);
+  const [syncQueue, setSyncQueue] = useState<SyncQueueItem[]>(() => loadSyncQueue());
 
-  // States for data...
-  const [products, setProducts] = useState<Product[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [inventory, setInventory] = useState<InventoryItem[]>([]);
-  const [outlets, setOutlets] = useState<Outlet[]>([]);
-  const [staff, setStaff] = useState<StaffMember[]>([]);
-  const [attendance, setAttendance] = useState<Attendance[]>([]);
-  const [leaveRequests, setLeaveRequests] = useState<LeaveRequest[]>([]);
-  const [customers, setCustomers] = useState<Customer[]>([]);
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [expenses, setExpenses] = useState<Expense[]>([]);
-  const [expenseTypes, setExpenseTypes] = useState<ExpenseType[]>([]);
-  const [dailyClosings, setDailyClosings] = useState<DailyClosing[]>([]);
-  const [stockTransfers, setStockTransfers] = useState<StockTransfer[]>([]);
-  const [stockRequests, setStockRequests] = useState<StockRequest[]>([]);
-  const [productionRecords, setProductionRecords] = useState<ProductionRecord[]>([]);
-  const [wipRecipes, setWipRecipes] = useState<WIPRecipe[]>([]);
-  const [purchases, setPurchases] = useState<Purchase[]>([]);
-  const [membershipTiers, setMembershipTiers] = useState<MembershipTier[]>([]);
-  const [bulkDiscounts, setBulkDiscounts] = useState<BulkDiscountRule[]>([]);
-  const [simulations, setSimulations] = useState<MenuSimulation[]>([]);
-  const [loyaltyConfig, setLoyaltyConfig] = useState<LoyaltyConfig>({ isEnabled: true, earningAmountPerPoint: 1000, redemptionValuePerPoint: 100, minRedeemPoints: 50 });
-  const [brandConfig, setBrandConfig] = useState<BrandConfig>({ name: 'Food OS', tagline: 'Enterprise Cloud POS', logoUrl: '', primaryColor: '#6366f1' });
+  const isFirstLoadRef = useRef(true);
+  const isSyncingRef = useRef(false);
+  const syncQueueRef = useRef<SyncQueueItem[]>(syncQueue);
+  const supabaseRef = useRef<SupabaseClient | null>(supabase);
+
+  useEffect(() => {
+    syncQueueRef.current = syncQueue;
+    saveSyncQueue(syncQueue);
+  }, [syncQueue]);
+
+  useEffect(() => {
+    supabaseRef.current = supabase;
+  }, [supabase]);
+
+  // Persistent local cache initialization (loads immediately from localStorage before cloud fetch)
+  const [products, setProducts] = useState<Product[]>(() => loadFromCache('products', PRODUCTS));
+  const [categories, setCategories] = useState<Category[]>(() => loadFromCache('categories', []));
+  const [inventory, setInventory] = useState<InventoryItem[]>(() => loadFromCache('inventory', INVENTORY_ITEMS));
+  const [outlets, setOutlets] = useState<Outlet[]>(() => loadFromCache('outlets', OUTLETS));
+  const [staff, setStaff] = useState<StaffMember[]>(() => loadFromCache('staff', INITIAL_STAFF));
+  const [attendance, setAttendance] = useState<Attendance[]>(() => loadFromCache('attendance', []));
+  const [leaveRequests, setLeaveRequests] = useState<LeaveRequest[]>(() => loadFromCache('leave_requests', []));
+  const [customers, setCustomers] = useState<Customer[]>(() => loadFromCache('customers', []));
+  const [transactions, setTransactions] = useState<Transaction[]>(() => loadFromCache('transactions', []));
+  const [expenses, setExpenses] = useState<Expense[]>(() => loadFromCache('expenses', []));
+  const [expenseTypes, setExpenseTypes] = useState<ExpenseType[]>(() => loadFromCache('expense_types', []));
+  const [dailyClosings, setDailyClosings] = useState<DailyClosing[]>(() => loadFromCache('daily_closings', []));
+  const [stockTransfers, setStockTransfers] = useState<StockTransfer[]>(() => loadFromCache('stock_transfers', []));
+  const [stockRequests, setStockRequests] = useState<StockRequest[]>(() => loadFromCache('stock_requests', []));
+  const [productionRecords, setProductionRecords] = useState<ProductionRecord[]>(() => loadFromCache('production_records', []));
+  const [wipRecipes, setWipRecipes] = useState<WIPRecipe[]>(() => loadFromCache('wip_recipes', []));
+  const [purchases, setPurchases] = useState<Purchase[]>(() => loadFromCache('purchases', []));
+  const [membershipTiers, setMembershipTiers] = useState<MembershipTier[]>(() => loadFromCache('membership_tiers', []));
+  const [bulkDiscounts, setBulkDiscounts] = useState<BulkDiscountRule[]>(() => loadFromCache('bulk_discounts', []));
+  const [simulations, setSimulations] = useState<MenuSimulation[]>(() => loadFromCache('simulations', []));
+  const [loyaltyConfig, setLoyaltyConfig] = useState<LoyaltyConfig>(() =>
+    loadFromCache('loyalty_config', { isEnabled: true, earningAmountPerPoint: 1000, redemptionValuePerPoint: 100, minRedeemPoints: 50 })
+  );
+  const [brandConfig, setBrandConfig] = useState<BrandConfig>(() =>
+    loadFromCache('brand_config', { name: 'Food OS', tagline: 'Enterprise Cloud POS', logoUrl: '', primaryColor: '#6366f1' })
+  );
+
+  // Sync every state mutation to localStorage immediately
+  useEffect(() => saveToCache('products', products), [products]);
+  useEffect(() => saveToCache('categories', categories), [categories]);
+  useEffect(() => saveToCache('inventory', inventory), [inventory]);
+  useEffect(() => saveToCache('outlets', outlets), [outlets]);
+  useEffect(() => saveToCache('staff', staff), [staff]);
+  useEffect(() => saveToCache('attendance', attendance), [attendance]);
+  useEffect(() => saveToCache('leave_requests', leaveRequests), [leaveRequests]);
+  useEffect(() => saveToCache('customers', customers), [customers]);
+  useEffect(() => saveToCache('transactions', transactions), [transactions]);
+  useEffect(() => saveToCache('expenses', expenses), [expenses]);
+  useEffect(() => saveToCache('expense_types', expenseTypes), [expenseTypes]);
+  useEffect(() => saveToCache('daily_closings', dailyClosings), [dailyClosings]);
+  useEffect(() => saveToCache('stock_transfers', stockTransfers), [stockTransfers]);
+  useEffect(() => saveToCache('stock_requests', stockRequests), [stockRequests]);
+  useEffect(() => saveToCache('production_records', productionRecords), [productionRecords]);
+  useEffect(() => saveToCache('wip_recipes', wipRecipes), [wipRecipes]);
+  useEffect(() => saveToCache('purchases', purchases), [purchases]);
+  useEffect(() => saveToCache('membership_tiers', membershipTiers), [membershipTiers]);
+  useEffect(() => saveToCache('bulk_discounts', bulkDiscounts), [bulkDiscounts]);
+  useEffect(() => saveToCache('simulations', simulations), [simulations]);
+  useEffect(() => saveToCache('loyalty_config', loyaltyConfig), [loyaltyConfig]);
+  useEffect(() => saveToCache('brand_config', brandConfig), [brandConfig]);
 
   const [currentUser, setCurrentUser] = useState<StaffMember | null>(() => {
     try {
       const savedUser = localStorage.getItem(STORAGE_USER_KEY);
-      return savedUser ? JSON.parse(savedUser) : null;
+      return savedUser ? hydrateDates(JSON.parse(savedUser)) : null;
     } catch (e) { return null; }
   });
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => localStorage.getItem(STORAGE_USER_KEY) !== null);
@@ -109,6 +264,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [cart, setOrderCart] = useState<CartItem[]>([]);
   const [connectedPrinter, setConnectedPrinter] = useState<any>(null);
   const [loginTime, setLoginTime] = useState<Date | null>(null);
+
+  const enqueueSyncOperation = useCallback((op: Omit<SyncQueueItem, 'id' | 'timestamp'>) => {
+    const item: SyncQueueItem = {
+      ...op,
+      id: `sync-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      payload: serializePayload(op.payload),
+      timestamp: new Date().toISOString()
+    };
+    const nextQueue = [...syncQueueRef.current, item];
+    syncQueueRef.current = nextQueue;
+    saveSyncQueue(nextQueue);
+    setSyncQueue(nextQueue);
+  }, []);
+
+  const executeOrQueue = useCallback(async (op: Omit<SyncQueueItem, 'id' | 'timestamp'>) => {
+    const serializedOp = { ...op, payload: serializePayload(op.payload) };
+    const client = supabaseRef.current;
+    const online = typeof navigator !== 'undefined' ? navigator.onLine : true;
+
+    // Preserve FIFO if there are pending items or if offline/unconfigured
+    if (!online || !client || syncQueueRef.current.length > 0) {
+      enqueueSyncOperation(serializedOp);
+      return;
+    }
+
+    try {
+      await executeSupabaseOperation(client, serializedOp);
+      setCloudError(null);
+    } catch (err: any) {
+      if (isNetworkFailure(err)) {
+        enqueueSyncOperation(serializedOp);
+      } else {
+        console.error('Supabase operation failed:', err);
+        setCloudError(err?.message || 'Cloud sync error.');
+      }
+    }
+  }, [enqueueSyncOperation]);
 
   // Initialize Supabase Client
   useEffect(() => {
@@ -125,28 +317,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } else {
       setSupabase(null);
       setIsCloudConnected(false);
-      setIsInitialLoading(false); // Done loading, even if empty
+      setIsInitialLoading(false);
     }
   }, [cloudConfig]);
 
-  const fetchFromCloud = async () => {
-    if (!supabase) return; 
-    if (isFirstLoadRef.current) setIsInitialLoading(true);
+  const fetchFromCloud = useCallback(async () => {
+    const client = supabaseRef.current;
+    if (!client) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     setCloudError(null);
 
-    const safeFetch = async (table: string, setter: (data: any) => void, fallback: any = []) => {
+    const safeFetch = async (table: string, setter: (data: any) => void, fallback?: any) => {
       try {
-        const { data, error } = await supabase.from(table).select('*');
+        const { data, error } = await client.from(table).select('*');
         if (error) throw error;
         if (data && data.length > 0) {
            setter(hydrateDates(data));
-        } else if (isFirstLoadRef.current && fallback && fallback.length > 0) {
-           setter(fallback);
-        } else if (data) {
-           setter([]); 
+        } else if (data && data.length === 0) {
+           if (fallback && fallback.length > 0 && isFirstLoadRef.current) {
+             // Keep fallback/cached data if cloud table is empty on initial setup
+           } else if (!fallback) {
+             setter([]);
+           }
         }
       } catch (e: any) {
-        if (isFirstLoadRef.current) setter(fallback);
+        // Keep localStorage cached state intact when fetch fails
+        if (isNetworkFailure(e)) {
+          throw e;
+        }
       }
     };
 
@@ -162,8 +360,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               const parsed = JSON.parse(savedUser);
               const freshUser = data.find((s: any) => s.id === parsed.id || s.username === parsed.username);
               if (freshUser) {
-                  setCurrentUser(freshUser);
-                  localStorage.setItem(STORAGE_USER_KEY, JSON.stringify(freshUser));
+                  const hydratedUser = hydrateDates(freshUser);
+                  setCurrentUser(hydratedUser);
+                  localStorage.setItem(STORAGE_USER_KEY, JSON.stringify(hydratedUser));
               }
            }
         }, INITIAL_STAFF),
@@ -184,32 +383,121 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         safeFetch('wip_recipes', setWipRecipes),
       ]);
 
-      const loyal = await supabase.from('loyalty_config').select('*').eq('id', 'global').maybeSingle();
+      const loyal = await client.from('loyalty_config').select('*').eq('id', 'global').maybeSingle();
       if (loyal.data) setLoyaltyConfig(hydrateDates(loyal.data));
 
-      const brand = await supabase.from('brand_config').select('*').eq('id', 'global').maybeSingle();
+      const brand = await client.from('brand_config').select('*').eq('id', 'global').maybeSingle();
       if (brand.data) setBrandConfig(hydrateDates(brand.data));
 
     } catch (e: any) {
-      setCloudError("Database Sync Error.");
+      if (!isNetworkFailure(e)) {
+        setCloudError("Database Sync Error.");
+      }
     } finally {
       setIsInitialLoading(false);
       isFirstLoadRef.current = false;
     }
-  };
+  }, []);
 
-  useEffect(() => { if (supabase) fetchFromCloud(); }, [supabase]);
+  const syncToCloud = useCallback(async () => {
+    const client = supabaseRef.current;
+    const online = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    setIsOnline(online);
+
+    if (!client || !online || isSyncingRef.current) return;
+
+    isSyncingRef.current = true;
+    setIsSaving(true);
+    setCloudError(null);
+
+    try {
+      const queueSnapshot = [...syncQueueRef.current];
+      let hasNetworkInterruption = false;
+
+      for (const item of queueSnapshot) {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          setIsOnline(false);
+          hasNetworkInterruption = true;
+          break;
+        }
+
+        try {
+          await executeSupabaseOperation(client, item);
+          const remaining = syncQueueRef.current.filter(q => q.id !== item.id);
+          syncQueueRef.current = remaining;
+          saveSyncQueue(remaining);
+          setSyncQueue(remaining);
+        } catch (err: any) {
+          if (isNetworkFailure(err)) {
+            hasNetworkInterruption = true;
+            break;
+          } else {
+            // Non-network error (e.g. duplicate primary key or invalid row): log and keep/skip?
+            // Remove duplicate-key conflicts (23505) so queue isn't permanently blocked, otherwise surface error and stop
+            if (String(err?.code) === '23505') {
+              const remaining = syncQueueRef.current.filter(q => q.id !== item.id);
+              syncQueueRef.current = remaining;
+              saveSyncQueue(remaining);
+              setSyncQueue(remaining);
+            } else {
+              setCloudError(err?.message || 'Queue sync failed.');
+              hasNetworkInterruption = true;
+              break;
+            }
+          }
+        }
+      }
+
+      if (!hasNetworkInterruption && syncQueueRef.current.length === 0) {
+        await fetchFromCloud();
+      }
+    } finally {
+      isSyncingRef.current = false;
+      setIsSaving(false);
+    }
+  }, [fetchFromCloud]);
+
+  // Background initial sync once Supabase is ready and browser is online
+  useEffect(() => {
+    if (!supabase) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    if (syncQueueRef.current.length > 0) {
+      syncToCloud();
+    } else {
+      fetchFromCloud();
+    }
+  }, [supabase, syncToCloud, fetchFromCloud]);
+
+  // Listen for online/offline browser network events
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      syncToCloud();
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [syncToCloud]);
 
   const actions: AppActions = {
     saveCloudConfig: (url, key) => {
       localStorage.setItem(STORAGE_CLOUD_URL, url);
       localStorage.setItem(STORAGE_CLOUD_KEY, key);
       setCloudConfig({ url, key });
-      window.location.reload(); // Refresh to re-init everything
+      window.location.reload();
     },
     fetchFromCloud,
+    syncToCloud,
     login: async (username, password) => {
-      if (supabase && !cloudError) {
+      const online = typeof navigator !== 'undefined' ? navigator.onLine : true;
+      if (supabase && online && !cloudError) {
         try {
           const { data, error } = await supabase.from('staff').select('*').eq('username', username).eq('password', password).maybeSingle();
           if (error) throw error;
@@ -227,13 +515,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         } catch (e) {}
       }
 
-      // Local fallback for admin setup
-      const localUser = INITIAL_STAFF.find(s => s.username === username && s.password === password);
+      // Offline / local cache staff fallback
+      const cachedMatch = (staff || []).find(s => s.username === username && s.password === password);
+      const localUser = cachedMatch || INITIAL_STAFF.find(s => s.username === username && s.password === password);
       if (localUser) {
+         if (localUser.status === 'INACTIVE') return { success: false, message: "Account disabled." };
          setCurrentUser(localUser); 
          setIsAuthenticated(true);
          localStorage.setItem(STORAGE_USER_KEY, JSON.stringify(localUser));
-         setSelectedOutletId(localUser.assignedOutletIds[0] || 'out1');
+         const oid = (localUser.assignedOutletIds && localUser.assignedOutletIds.length > 0) ? localUser.assignedOutletIds[0] : 'out1';
+         setSelectedOutletId(oid);
+         localStorage.setItem(STORAGE_OUTLET_KEY, oid);
          return { success: true };
       }
 
@@ -258,7 +550,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     removeFromCart: (pid) => setOrderCart(prev => prev.filter(i => i.product.id !== pid)),
     clearCart: () => setOrderCart([]),
     checkout: async (method, redeem = 0, memberDisc = 0, bulkDisc = 0) => {
-      if (!supabase || selectedOutletId === 'all' || isSaving) return;
+      if (selectedOutletId === 'all' || isSaving) return;
       setIsSaving(true);
       try {
         let subtotal = 0; let totalCost = 0;
@@ -291,16 +583,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
            }
         };
         cart.forEach(i => processDeduction(i.product, i.quantity));
-        setInventory(prev => prev.map(inv => {
+
+        // 1. Update local state & localStorage cache first
+        const nextInventory = inventory.map(inv => {
            const up = updates.find(u => u.id === inv.id);
            return up ? { ...inv, quantity: up.newQty } : inv;
-        }));
-        await Promise.all([ 
-           supabase.from('transactions').insert(txPayload), 
-           ...updates.map(u => supabase.from('inventory').update({ quantity: u.newQty }).eq('id', u.id)) 
-        ]);
-        setTransactions(prev => [hydrateDates(txPayload), ...(prev || [])]);
-        setOrderCart([]); setSelectedCustomerId(null);
+        });
+        const nextTransactions = [hydrateDates(txPayload), ...(transactions || [])];
+        setInventory(nextInventory);
+        saveToCache('inventory', nextInventory);
+        setTransactions(nextTransactions);
+        saveToCache('transactions', nextTransactions);
+        setOrderCart([]);
+        setSelectedCustomerId(null);
+
+        // 2. Sync to Supabase or enqueue to foodos_sync_queue
+        await executeOrQueue({ table: 'transactions', operation: 'insert', payload: txPayload });
+        for (const u of updates) {
+          await executeOrQueue({
+            table: 'inventory',
+            operation: 'update',
+            payload: { quantity: u.newQty },
+            matchColumn: 'id',
+            matchValue: u.id
+          });
+        }
       } finally { setIsSaving(false); }
     },
     clockIn: async (lat, lng, notes) => {
@@ -308,8 +615,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const now = new Date();
       const today = getTodayDateString();
       const payload = { id: `att-${Date.now()}`, staffId: currentUser.id, staffName: currentUser.name, outletId: selectedOutletId, date: today, clockIn: now.toISOString(), status: 'PRESENT' as const, latitude: lat, longitude: lng, notes };
-      setAttendance(prev => [...(prev || []), hydrateDates(payload)]);
-      if (supabase) await supabase.from('attendance').insert(payload);
+      const nextAttendance = [...(attendance || []), hydrateDates(payload)];
+      setAttendance(nextAttendance);
+      saveToCache('attendance', nextAttendance);
+      await executeOrQueue({ table: 'attendance', operation: 'insert', payload });
       return { success: true };
     },
     clockOut: async () => {
@@ -317,18 +626,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const now = new Date();
       const activeShift = (attendance || []).find(a => a.staffId === currentUser.id && !a.clockOut);
       if (activeShift) {
-         setAttendance(prev => prev.map(a => a.id === activeShift.id ? { ...a, clockOut: now } : a));
-         if (supabase) await supabase.from('attendance').update({ clockOut: now.toISOString() }).eq('id', activeShift.id);
+         const nextAttendance = (attendance || []).map(a => a.id === activeShift.id ? { ...a, clockOut: now } : a);
+         setAttendance(nextAttendance);
+         saveToCache('attendance', nextAttendance);
+         await executeOrQueue({
+           table: 'attendance',
+           operation: 'update',
+           payload: { clockOut: now.toISOString() },
+           matchColumn: 'id',
+           matchValue: activeShift.id
+         });
       }
     },
     submitLeave: async (l) => { 
       const payload = { ...l, id: `lv-${Date.now()}`, status: 'PENDING', requestedAt: new Date().toISOString(), startDate: new Date(l.startDate).toISOString(), endDate: new Date(l.endDate).toISOString(), staffId: currentUser?.id, staffName: currentUser?.name, outletId: selectedOutletId }; 
-      setLeaveRequests(prev => [...(prev || []), hydrateDates(payload)]); 
-      if(supabase) await supabase.from('leave_requests').insert(payload); 
+      const next = [...(leaveRequests || []), hydrateDates(payload)];
+      setLeaveRequests(next);
+      saveToCache('leave_requests', next);
+      await executeOrQueue({ table: 'leave_requests', operation: 'insert', payload });
     },
-    updateLeaveStatus: async (id, s) => { if(supabase) await supabase.from('leave_requests').update({ status: s }).eq('id', id); setLeaveRequests(prev => (prev || []).map(l => l.id === id ? { ...l, status: s } : l)); },
+    updateLeaveStatus: async (id, s) => {
+      const next = (leaveRequests || []).map(l => l.id === id ? { ...l, status: s } : l);
+      setLeaveRequests(next);
+      saveToCache('leave_requests', next);
+      await executeOrQueue({
+        table: 'leave_requests',
+        operation: 'update',
+        payload: { status: s },
+        matchColumn: 'id',
+        matchValue: id
+      });
+    },
     performClosing: async (actualCash, notes, openingBalance, shiftName) => {
-       if(!supabase || !currentUser) return;
+       if (!currentUser) return;
        setIsSaving(true);
        try {
           const now = new Date();
@@ -338,97 +668,235 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const qris = txs.filter(t => t.paymentMethod === PaymentMethod.QRIS).reduce((a,b)=>a+(b.total ?? 0), 0);
           const exp = (expenses || []).filter(e => e.outletId === selectedOutletId && e.staffId === currentUser.id && new Date(e.timestamp) >= start).reduce((a,b)=>a+b.amount, 0);
           const closingPayload = { id: `CLS-${Date.now()}`, outletId: selectedOutletId, staffId: currentUser.id, staffName: currentUser.name, timestamp: now.toISOString(), shiftName, openingBalance, totalSalesCash: cash, totalSalesQRIS: qris, totalExpenses: exp, actualCash, discrepancy: actualCash - (openingBalance + cash - exp), notes, status: 'APPROVED' };
-          setDailyClosings(prev => [hydrateDates(closingPayload), ...(prev || [])]);
-          await supabase.from('daily_closings').insert(closingPayload);
+          const nextClosings = [hydrateDates(closingPayload), ...(dailyClosings || [])];
+          setDailyClosings(nextClosings);
+          saveToCache('daily_closings', nextClosings);
+          await executeOrQueue({ table: 'daily_closings', operation: 'insert', payload: closingPayload });
           await actions.clockOut();
        } finally { setIsSaving(false); }
     },
-    resetAttendanceLogs: async () => { if(supabase) { await supabase.from('attendance').delete().neq('id', 'VOID'); setAttendance([]); } },
+    resetAttendanceLogs: async () => {
+      setAttendance([]);
+      saveToCache('attendance', []);
+      await executeOrQueue({
+        table: 'attendance',
+        operation: 'delete',
+        payload: { operator: 'neq' },
+        matchColumn: 'id',
+        matchValue: 'VOID'
+      });
+    },
     resetOutletData: async (oid) => { 
-       if(!supabase) return; 
        setIsSaving(true); 
        try {
-          await Promise.all([ 
-            supabase.from('transactions').delete().match({ outletId: oid }), 
-            supabase.from('expenses').delete().match({ outletId: oid }),
-            supabase.from('attendance').delete().match({ outletId: oid }),
-            supabase.from('daily_closings').delete().match({ outletId: oid }),
-            supabase.from('production_records').delete().match({ outletId: oid }),
-            supabase.from('purchases').delete().match({ outletId: oid }),
-            supabase.from('stock_transfers').delete().match({ fromOutletId: oid }),
-            supabase.from('stock_transfers').delete().match({ toOutletId: oid })
-          ]); 
-          await fetchFromCloud(); 
+          const nextTxs = (transactions || []).filter(t => t.outletId !== oid);
+          const nextExps = (expenses || []).filter(e => e.outletId !== oid);
+          const nextAtt = (attendance || []).filter(a => a.outletId !== oid);
+          const nextCls = (dailyClosings || []).filter(c => c.outletId !== oid);
+          const nextProd = (productionRecords || []).filter(p => p.outletId !== oid);
+          const nextPur = (purchases || []).filter(p => p.outletId !== oid);
+          const nextTrf = (stockTransfers || []).filter(t => t.fromOutletId !== oid && t.toOutletId !== oid);
+
+          setTransactions(nextTxs); saveToCache('transactions', nextTxs);
+          setExpenses(nextExps); saveToCache('expenses', nextExps);
+          setAttendance(nextAtt); saveToCache('attendance', nextAtt);
+          setDailyClosings(nextCls); saveToCache('daily_closings', nextCls);
+          setProductionRecords(nextProd); saveToCache('production_records', nextProd);
+          setPurchases(nextPur); saveToCache('purchases', nextPur);
+          setStockTransfers(nextTrf); saveToCache('stock_transfers', nextTrf);
+
+          await executeOrQueue({ table: 'transactions', operation: 'delete', matchColumn: 'outletId', matchValue: oid });
+          await executeOrQueue({ table: 'expenses', operation: 'delete', matchColumn: 'outletId', matchValue: oid });
+          await executeOrQueue({ table: 'attendance', operation: 'delete', matchColumn: 'outletId', matchValue: oid });
+          await executeOrQueue({ table: 'daily_closings', operation: 'delete', matchColumn: 'outletId', matchValue: oid });
+          await executeOrQueue({ table: 'production_records', operation: 'delete', matchColumn: 'outletId', matchValue: oid });
+          await executeOrQueue({ table: 'purchases', operation: 'delete', matchColumn: 'outletId', matchValue: oid });
+          await executeOrQueue({ table: 'stock_transfers', operation: 'delete', matchColumn: 'fromOutletId', matchValue: oid });
+          await executeOrQueue({ table: 'stock_transfers', operation: 'delete', matchColumn: 'toOutletId', matchValue: oid });
        } finally { setIsSaving(false); }
     },
     resetGlobalData: async () => { 
-      if(!supabase) return; 
       setIsSaving(true); 
-      await Promise.all(['transactions','expenses','attendance','leave_requests','daily_closings','production_records','purchases','stock_transfers'].map(t => supabase.from(t).delete().neq('id', 'VOID'))); 
-      await fetchFromCloud(); 
-      setIsSaving(false); 
+      try {
+        setTransactions([]); saveToCache('transactions', []);
+        setExpenses([]); saveToCache('expenses', []);
+        setAttendance([]); saveToCache('attendance', []);
+        setLeaveRequests([]); saveToCache('leave_requests', []);
+        setDailyClosings([]); saveToCache('daily_closings', []);
+        setProductionRecords([]); saveToCache('production_records', []);
+        setPurchases([]); saveToCache('purchases', []);
+        setStockTransfers([]); saveToCache('stock_transfers', []);
+
+        const tables = ['transactions','expenses','attendance','leave_requests','daily_closings','production_records','purchases','stock_transfers'];
+        for (const t of tables) {
+          await executeOrQueue({
+            table: t,
+            operation: 'delete',
+            payload: { operator: 'neq' },
+            matchColumn: 'id',
+            matchValue: 'VOID'
+          });
+        }
+      } finally { setIsSaving(false); }
     },
     exportTableToCSV: (table) => { alert("Exporting " + table); },
-    importCSVToTable: async (table, csv) => { return true; },
+    importCSVToTable: async () => { return true; },
     addStaff: async (s) => { 
-      if(supabase) {
-        const { error } = await supabase.from('staff').insert(s);
-        if (error) { alert("Sync Error: " + error.message); return; }
-      }
-      setStaff(prev => [...(prev || []), hydrateDates(s)]); 
+      const hydrated = hydrateDates(s);
+      const next = [...(staff || []), hydrated];
+      setStaff(next);
+      saveToCache('staff', next);
+      await executeOrQueue({ table: 'staff', operation: 'insert', payload: s });
     },
     updateStaff: async (s) => { 
-      if(supabase) {
-        const { error } = await supabase.from('staff').update(s).eq('id', s.id);
-        if (error) { alert("Update Error: " + error.message); return; }
+      const hydrated = hydrateDates(s);
+      const next = (staff || []).map(m => m.id === s.id ? hydrated : m);
+      setStaff(next);
+      saveToCache('staff', next);
+      if (currentUser?.id === s.id) {
+         setCurrentUser(hydrated);
+         localStorage.setItem(STORAGE_USER_KEY, JSON.stringify(hydrated));
       }
-      setStaff(prev => (prev || []).map(m => m.id === s.id ? hydrateDates(s) : m)); 
-      if(currentUser?.id === s.id) {
-         const updatedUser = hydrateDates(s);
-         setCurrentUser(updatedUser);
-         localStorage.setItem(STORAGE_USER_KEY, JSON.stringify(updatedUser));
-      }
+      await executeOrQueue({ table: 'staff', operation: 'update', payload: s, matchColumn: 'id', matchValue: s.id });
     },
-    deleteStaff: async (id) => { if(supabase) await supabase.from('staff').delete().eq('id', id); setStaff(prev => (prev || []).filter(m => m.id !== id)); },
-    addProduct: async (p) => { if(supabase) await supabase.from('products').insert(p); setProducts(prev => [...(prev || []), p]); },
-    updateProduct: async (p) => { if(supabase) await supabase.from('products').update(p).eq('id', p.id); setProducts(prev => (prev || []).map(m => m.id === p.id ? p : m)); },
-    deleteProduct: async (id) => { if(supabase) await supabase.from('products').delete().eq('id', id); setProducts(prev => (prev || []).filter(m => m.id !== id)); },
-    addInventoryItem: async (i, oids = []) => { const payloads = (oids.length > 0 ? oids : [selectedOutletId]).map(oid => ({ ...i, id: `inv-${oid}-${Date.now()}`, outletId: oid })); if(supabase) await supabase.from('inventory').insert(payloads); await fetchFromCloud(); },
-    updateInventoryItem: async (i) => { if(supabase) await supabase.from('inventory').update(i).eq('id', i.id); setInventory(prev => (prev || []).map(m => m.id === i.id ? i : m)); },
-    deleteInventoryItem: async (id) => { if(supabase) await supabase.from('inventory').delete().eq('id', id); setInventory(prev => (prev || []).filter(m => m.id !== id)); },
+    deleteStaff: async (id) => {
+      const next = (staff || []).filter(m => m.id !== id);
+      setStaff(next);
+      saveToCache('staff', next);
+      await executeOrQueue({ table: 'staff', operation: 'delete', matchColumn: 'id', matchValue: id });
+    },
+    addProduct: async (p) => {
+      const next = [...(products || []), p];
+      setProducts(next);
+      saveToCache('products', next);
+      await executeOrQueue({ table: 'products', operation: 'insert', payload: p });
+    },
+    updateProduct: async (p) => {
+      const next = (products || []).map(m => m.id === p.id ? p : m);
+      setProducts(next);
+      saveToCache('products', next);
+      await executeOrQueue({ table: 'products', operation: 'update', payload: p, matchColumn: 'id', matchValue: p.id });
+    },
+    deleteProduct: async (id) => {
+      const next = (products || []).filter(m => m.id !== id);
+      setProducts(next);
+      saveToCache('products', next);
+      await executeOrQueue({ table: 'products', operation: 'delete', matchColumn: 'id', matchValue: id });
+    },
+    addInventoryItem: async (i, oids = []) => {
+      const payloads = (oids.length > 0 ? oids : [selectedOutletId]).map(oid => ({ ...i, id: `inv-${oid}-${Date.now()}`, outletId: oid }));
+      const next = [...(inventory || []), ...hydrateDates(payloads)];
+      setInventory(next);
+      saveToCache('inventory', next);
+      await executeOrQueue({ table: 'inventory', operation: 'insert', payload: payloads });
+    },
+    updateInventoryItem: async (i) => {
+      const next = (inventory || []).map(m => m.id === i.id ? i : m);
+      setInventory(next);
+      saveToCache('inventory', next);
+      await executeOrQueue({ table: 'inventory', operation: 'update', payload: i, matchColumn: 'id', matchValue: i.id });
+    },
+    deleteInventoryItem: async (id) => {
+      const next = (inventory || []).filter(m => m.id !== id);
+      setInventory(next);
+      saveToCache('inventory', next);
+      await executeOrQueue({ table: 'inventory', operation: 'delete', matchColumn: 'id', matchValue: id });
+    },
     addExpense: async (e) => { 
       const payload = { ...e, id: `exp-${Date.now()}`, timestamp: new Date().toISOString(), staffId: currentUser?.id, staffName: currentUser?.name, outletId: selectedOutletId }; 
-      if(supabase) await supabase.from('expenses').insert(payload); 
-      setExpenses(prev => [hydrateDates(payload), ...(prev || [])]); 
+      const next = [hydrateDates(payload), ...(expenses || [])];
+      setExpenses(next);
+      saveToCache('expenses', next);
+      await executeOrQueue({ table: 'expenses', operation: 'insert', payload });
     },
-    updateExpense: async (id, d) => { if(supabase) await supabase.from('expenses').update(d).eq('id', id); setExpenses(prev => (prev || []).map(e => e.id === id ? { ...e, ...hydrateDates(d) } : e)); },
-    deleteExpense: async (id) => { if(supabase) await supabase.from('expenses').delete().eq('id', id); setExpenses(prev => (prev || []).filter(e => e.id !== id)); },
-    addExpenseType: async (n) => { const payload = { id: `et-${Date.now()}`, name: n }; if(supabase) await supabase.from('expense_types').insert(payload); setExpenseTypes(prev => [...(prev || []), payload]); },
-    updateExpenseType: async (id, n) => { if(supabase) await supabase.from('expense_types').update({ name: n }).eq('id', id); setExpenseTypes(prev => (prev || []).map(t => t.id === id ? { ...t, name: n } : t)); },
-    deleteExpenseType: async (id) => { if(supabase) await supabase.from('expense_types').delete().eq('id', id); setExpenseTypes(prev => (prev || []).filter(t => t.id !== id)); },
-    addCategory: async (n) => { if (!supabase) return; setIsSaving(true); const payload = { id: `cat-${Date.now()}`, name: n, sortOrder: categories.length }; await supabase.from('categories').insert(payload); setCategories(prev => [...(prev || []), payload]); setIsSaving(false); },
-    updateCategory: async (id, n) => { setCategories(prev => (prev || []).map(c => c.id === id ? { ...c, name: n } : c)); if(supabase) await supabase.from('categories').update({ name: n }).eq('id', id); },
-    deleteCategory: async (id) => { setCategories(prev => (prev || []).filter(c => c.id !== id)); if(supabase) await supabase.from('categories').delete().eq('id', id); },
-    reorderCategories: async (newList) => { setCategories(newList); if (supabase) { setIsSaving(true); try { const updates = newList.map((c, idx) => ({ id: c.id, name: c.name, sortOrder: idx })); await supabase.from('categories').upsert(updates); } finally { setIsSaving(false); } } },
+    updateExpense: async (id, d) => {
+      const next = (expenses || []).map(e => e.id === id ? { ...e, ...hydrateDates(d) } : e);
+      setExpenses(next);
+      saveToCache('expenses', next);
+      await executeOrQueue({ table: 'expenses', operation: 'update', payload: d, matchColumn: 'id', matchValue: id });
+    },
+    deleteExpense: async (id) => {
+      const next = (expenses || []).filter(e => e.id !== id);
+      setExpenses(next);
+      saveToCache('expenses', next);
+      await executeOrQueue({ table: 'expenses', operation: 'delete', matchColumn: 'id', matchValue: id });
+    },
+    addExpenseType: async (n) => {
+      const payload = { id: `et-${Date.now()}`, name: n };
+      const next = [...(expenseTypes || []), payload];
+      setExpenseTypes(next);
+      saveToCache('expense_types', next);
+      await executeOrQueue({ table: 'expense_types', operation: 'insert', payload });
+    },
+    updateExpenseType: async (id, n) => {
+      const next = (expenseTypes || []).map(t => t.id === id ? { ...t, name: n } : t);
+      setExpenseTypes(next);
+      saveToCache('expense_types', next);
+      await executeOrQueue({ table: 'expense_types', operation: 'update', payload: { name: n }, matchColumn: 'id', matchValue: id });
+    },
+    deleteExpenseType: async (id) => {
+      const next = (expenseTypes || []).filter(t => t.id !== id);
+      setExpenseTypes(next);
+      saveToCache('expense_types', next);
+      await executeOrQueue({ table: 'expense_types', operation: 'delete', matchColumn: 'id', matchValue: id });
+    },
+    addCategory: async (n) => {
+      setIsSaving(true);
+      try {
+        const payload = { id: `cat-${Date.now()}`, name: n, sortOrder: categories.length };
+        const next = [...(categories || []), payload];
+        setCategories(next);
+        saveToCache('categories', next);
+        await executeOrQueue({ table: 'categories', operation: 'insert', payload });
+      } finally {
+        setIsSaving(false);
+      }
+    },
+    updateCategory: async (id, n) => {
+      const next = (categories || []).map(c => c.id === id ? { ...c, name: n } : c);
+      setCategories(next);
+      saveToCache('categories', next);
+      await executeOrQueue({ table: 'categories', operation: 'update', payload: { name: n }, matchColumn: 'id', matchValue: id });
+    },
+    deleteCategory: async (id) => {
+      const next = (categories || []).filter(c => c.id !== id);
+      setCategories(next);
+      saveToCache('categories', next);
+      await executeOrQueue({ table: 'categories', operation: 'delete', matchColumn: 'id', matchValue: id });
+    },
+    reorderCategories: async (newList) => {
+      setCategories(newList);
+      saveToCache('categories', newList);
+      setIsSaving(true);
+      try {
+        const updates = newList.map((c, idx) => ({ id: c.id, name: c.name, sortOrder: idx }));
+        await executeOrQueue({ table: 'categories', operation: 'upsert', payload: updates });
+      } finally {
+        setIsSaving(false);
+      }
+    },
     addPurchase: async (p) => { 
-      if(!supabase || !currentUser) return; 
+      if (!currentUser) return; 
       const item = inventory.find(inv => inv.id === p.inventoryItemId); 
       if (!item) return; 
       const newQty = (item.quantity || 0) + p.quantity; 
       const now = new Date();
       const purchaseRecord: Purchase = { ...p, id: `pur-${Date.now()}`, outletId: selectedOutletId, staffId: currentUser.id, staffName: currentUser.name, timestamp: now, itemName: item.name, totalPrice: p.unitPrice, unitPrice: p.unitPrice / p.quantity };
       const expenseRecord: Expense = { id: `exp-auto-${Date.now()}`, outletId: selectedOutletId, typeId: 'purchase-auto', amount: p.unitPrice, notes: `Purchase ${item.name} (${p.quantity} ${item.unit})`, staffId: currentUser.id, staffName: currentUser.name, timestamp: now };
-      setInventory(prev => prev.map(inv => inv.id === item.id ? { ...inv, quantity: newQty } : inv));
-      setPurchases(prev => [purchaseRecord, ...(prev || [])]);
-      setExpenses(prev => [expenseRecord, ...(prev || [])]);
-      Promise.all([ 
-         supabase.from('purchases').insert({ ...purchaseRecord, timestamp: now.toISOString() }), 
-         supabase.from('expenses').insert({ ...expenseRecord, timestamp: now.toISOString() }), 
-         supabase.from('inventory').update({ quantity: newQty }).eq('id', item.id) 
-      ]).catch(err => console.error("Sync failed:", err));
+      
+      const nextInventory = inventory.map(inv => inv.id === item.id ? { ...inv, quantity: newQty } : inv);
+      const nextPurchases = [purchaseRecord, ...(purchases || [])];
+      const nextExpenses = [expenseRecord, ...(expenses || [])];
+      setInventory(nextInventory); saveToCache('inventory', nextInventory);
+      setPurchases(nextPurchases); saveToCache('purchases', nextPurchases);
+      setExpenses(nextExpenses); saveToCache('expenses', nextExpenses);
+
+      await executeOrQueue({ table: 'purchases', operation: 'insert', payload: { ...purchaseRecord, timestamp: now.toISOString() } });
+      await executeOrQueue({ table: 'expenses', operation: 'insert', payload: { ...expenseRecord, timestamp: now.toISOString() } });
+      await executeOrQueue({ table: 'inventory', operation: 'update', payload: { quantity: newQty }, matchColumn: 'id', matchValue: item.id });
     },
     processProduction: async (d) => { 
-      if(!supabase || !currentUser || isSaving) return; 
+      if (!currentUser || isSaving) return; 
       setIsSaving(true); 
       try { 
         const now = new Date();
@@ -439,93 +907,197 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const componentUpdates = d.components.map(c => {
            const compTemplate = inventory.find(i => i.id === c.inventoryItemId);
            const target = inventory.find(i => i.name === compTemplate?.name && i.outletId === selectedOutletId);
-           return { targetId: target?.id, subtract: c.quantity };
-        }).filter(upd => upd.targetId);
-        setInventory(prev => prev.map(item => { 
-            if (item.id === localResult.id) return { ...item, quantity: (item.quantity || 0) + d.resultQuantity }; 
+           return { targetId: target?.id, newQty: (target?.quantity || 0) - c.quantity };
+        }).filter((upd): upd is { targetId: string; newQty: number } => Boolean(upd.targetId));
+
+        const resultNewQty = (localResult.quantity || 0) + d.resultQuantity;
+        const nextInventory = inventory.map(item => { 
+            if (item.id === localResult.id) return { ...item, quantity: resultNewQty }; 
             const up = componentUpdates.find(upd => upd.targetId === item.id);
-            if (up) return { ...item, quantity: (item.quantity || 0) - up.subtract }; 
+            if (up) return { ...item, quantity: up.newQty }; 
             return item; 
-        }));
-        setProductionRecords(prev => [hydrateDates(recordPayload), ...(prev || [])]);
-        await Promise.all([ 
-          supabase.from('production_records').insert(recordPayload), 
-          ...componentUpdates.map(upd => {
-             const currentItem = inventory.find(i => i.id === upd.targetId);
-             return supabase.from('inventory').update({ quantity: (currentItem?.quantity || 0) - upd.subtract }).eq('id', upd.targetId); 
-          }), 
-          supabase.from('inventory').update({ quantity: (localResult.quantity || 0) + d.resultQuantity }).eq('id', localResult.id) 
-        ]);
+        });
+        const nextProd = [hydrateDates(recordPayload), ...(productionRecords || [])];
+        setInventory(nextInventory); saveToCache('inventory', nextInventory);
+        setProductionRecords(nextProd); saveToCache('production_records', nextProd);
+
+        await executeOrQueue({ table: 'production_records', operation: 'insert', payload: recordPayload });
+        for (const upd of componentUpdates) {
+          await executeOrQueue({ table: 'inventory', operation: 'update', payload: { quantity: upd.newQty }, matchColumn: 'id', matchValue: upd.targetId });
+        }
+        await executeOrQueue({ table: 'inventory', operation: 'update', payload: { quantity: resultNewQty }, matchColumn: 'id', matchValue: localResult.id });
       } finally { setIsSaving(false); }
     },
     transferStock: async (from, to, itemName, qty) => { 
-      if(!supabase || !currentUser) return;
+      if (!currentUser) return;
       const fromItem = inventory.find(i => i.outletId === from && i.name === itemName);
-      if(!fromItem) return alert("Item not found in sender branch!");
-      if(fromItem.quantity < qty) return alert("Insufficient stock!");
+      if (!fromItem) return alert("Item not found in sender branch!");
+      if (fromItem.quantity < qty) return alert("Insufficient stock!");
       const transferId = `trf-${Date.now()}`;
       const payload: StockTransfer = { id: transferId, fromOutletId: from, fromOutletName: outlets.find(o=>o.id===from)?.name || '', toOutletId: to, toOutletName: outlets.find(o=>o.id===to)?.name || '', itemName, quantity: qty, unit: fromItem.unit, status: 'PENDING', timestamp: new Date(), staffId: currentUser.id, staffName: currentUser.name };
-      setInventory(prev => prev.map(i => i.id === fromItem.id ? {...i, quantity: i.quantity - qty} : i));
-      setStockTransfers(prev => [payload, ...(prev || [])]);
-      await Promise.all([ 
-        supabase.from('stock_transfers').insert({...payload, timestamp: payload.timestamp.toISOString()}), 
-        supabase.from('inventory').update({quantity: fromItem.quantity - qty}).eq('id', fromItem.id) 
-      ]);
+      const newFromQty = fromItem.quantity - qty;
+
+      const nextInventory = inventory.map(i => i.id === fromItem.id ? { ...i, quantity: newFromQty } : i);
+      const nextTransfers = [payload, ...(stockTransfers || [])];
+      setInventory(nextInventory); saveToCache('inventory', nextInventory);
+      setStockTransfers(nextTransfers); saveToCache('stock_transfers', nextTransfers);
+
+      await executeOrQueue({ table: 'stock_transfers', operation: 'insert', payload: { ...payload, timestamp: payload.timestamp.toISOString() } });
+      await executeOrQueue({ table: 'inventory', operation: 'update', payload: { quantity: newFromQty }, matchColumn: 'id', matchValue: fromItem.id });
     },
     respondToTransfer: async (transferId, status) => {
-      if(!supabase || !currentUser) return;
+      if (!currentUser) return;
       const trf = stockTransfers.find(t => t.id === transferId);
-      if(!trf || trf.status !== 'PENDING') return;
+      if (!trf || trf.status !== 'PENDING') return;
       const senderOutletItem = inventory.find(i => i.outletId === trf.fromOutletId && i.name === trf.itemName);
       const receiverOutletItem = inventory.find(i => i.outletId === trf.toOutletId && i.name === trf.itemName);
-      if(status === 'ACCEPTED') {
-         if(!receiverOutletItem) return alert("Item not found in your branch. Contact Owner.");
-         setInventory(prev => prev.map(i => i.id === receiverOutletItem.id ? {...i, quantity: i.quantity + trf.quantity} : i));
-         await Promise.all([
-            supabase.from('stock_transfers').update({ status: 'ACCEPTED' }).eq('id', transferId),
-            supabase.from('inventory').update({ quantity: (receiverOutletItem.quantity || 0) + trf.quantity }).eq('id', receiverOutletItem.id)
-         ]);
+
+      let nextInventory = inventory;
+      if (status === 'ACCEPTED') {
+         if (!receiverOutletItem) return alert("Item not found in your branch. Contact Owner.");
+         const newQty = (receiverOutletItem.quantity || 0) + trf.quantity;
+         nextInventory = inventory.map(i => i.id === receiverOutletItem.id ? { ...i, quantity: newQty } : i);
+         setInventory(nextInventory); saveToCache('inventory', nextInventory);
+         const nextTransfers = stockTransfers.map(t => t.id === transferId ? { ...t, status } : t);
+         setStockTransfers(nextTransfers); saveToCache('stock_transfers', nextTransfers);
+
+         await executeOrQueue({ table: 'stock_transfers', operation: 'update', payload: { status: 'ACCEPTED' }, matchColumn: 'id', matchValue: transferId });
+         await executeOrQueue({ table: 'inventory', operation: 'update', payload: { quantity: newQty }, matchColumn: 'id', matchValue: receiverOutletItem.id });
       } else {
-         if(senderOutletItem) {
-            setInventory(prev => prev.map(i => i.id === senderOutletItem.id ? {...i, quantity: i.quantity + trf.quantity} : i));
-            await Promise.all([
-               supabase.from('stock_transfers').update({ status: 'REJECTED' }).eq('id', transferId),
-               supabase.from('inventory').update({ quantity: (senderOutletItem.quantity || 0) + trf.quantity }).eq('id', senderOutletItem.id)
-            ]);
+         if (senderOutletItem) {
+            const newQty = (senderOutletItem.quantity || 0) + trf.quantity;
+            nextInventory = inventory.map(i => i.id === senderOutletItem.id ? { ...i, quantity: newQty } : i);
+            setInventory(nextInventory); saveToCache('inventory', nextInventory);
+            const nextTransfers = stockTransfers.map(t => t.id === transferId ? { ...t, status } : t);
+            setStockTransfers(nextTransfers); saveToCache('stock_transfers', nextTransfers);
+
+            await executeOrQueue({ table: 'stock_transfers', operation: 'update', payload: { status: 'REJECTED' }, matchColumn: 'id', matchValue: transferId });
+            await executeOrQueue({ table: 'inventory', operation: 'update', payload: { quantity: newQty }, matchColumn: 'id', matchValue: senderOutletItem.id });
+         } else {
+            const nextTransfers = stockTransfers.map(t => t.id === transferId ? { ...t, status } : t);
+            setStockTransfers(nextTransfers); saveToCache('stock_transfers', nextTransfers);
+            await executeOrQueue({ table: 'stock_transfers', operation: 'update', payload: { status: 'REJECTED' }, matchColumn: 'id', matchValue: transferId });
          }
       }
-      setStockTransfers(prev => prev.map(t => t.id === transferId ? {...t, status} : t));
     },
-    addWIPRecipe: async (recipe) => { const payload = { ...recipe, id: `wip-${Date.now()}` }; if(supabase) await supabase.from('wip_recipes').insert(payload); setWipRecipes(prev => [...(prev || []), hydrateDates(payload)]); },
-    updateWIPRecipe: async (recipe) => { if(supabase) await supabase.from('wip_recipes').update(recipe).eq('id', recipe.id); setWipRecipes(prev => (prev || []).map(r => r.id === recipe.id ? hydrateDates(recipe) : r)); },
-    deleteWIPRecipe: async (id) => { if(supabase) await supabase.from('wip_recipes').delete().eq('id', id); setWipRecipes(prev => (prev || []).filter(r => r.id !== id)); },
-    addCustomer: async (c) => { const payload = { ...c, id: `c-${Date.now()}`, points: 0, registeredAt: new Date().toISOString(), registeredByStaffId: currentUser?.id, registeredByStaffName: currentUser?.name, registeredAtOutletId: selectedOutletId }; if(supabase) await supabase.from('customers').insert(payload); setCustomers(prev => [...(prev || []), hydrateDates(payload)]); },
-    updateCustomer: async (c) => { if(supabase) await supabase.from('customers').update(c).eq('id', c.id); setCustomers(prev => (prev || []).map(cust => cust.id === c.id ? hydrateDates(c) : cust)); },
-    deleteCustomer: async (id) => { if(supabase) await supabase.from('customers').delete().eq('id', id); setCustomers(prev => (prev || []).filter(c => c.id !== id)); },
-    addOutlet: async (o) => { if(supabase) await supabase.from('outlets').insert(o); setOutlets(prev => [...(prev || []), hydrateDates(o)]); },
-    updateOutlet: async (o) => { if(supabase) await supabase.from('outlets').update(o).eq('id', o.id); setOutlets(prev => (prev || []).map(out => out.id === o.id ? hydrateDates(o) : out)); },
-    deleteOutlet: async (id) => { if(supabase) await supabase.from('outlets').delete().eq('id', id); setOutlets(prev => (prev || []).filter(o => o.id !== id)); },
-    addMembershipTier: async (t) => { const payload = { ...t, id: `t-${Date.now()}` }; if(supabase) await supabase.from('membership_tiers').insert(payload); setMembershipTiers(prev => [...(prev || []), payload]); },
-    updateMembershipTier: async (t) => { if(supabase) await supabase.from('membership_tiers').update(t).eq('id', t.id); setMembershipTiers(prev => (prev || []).map(tier => tier.id === t.id ? t : tier)); },
-    deleteMembershipTier: async (id) => { if(supabase) await supabase.from('membership_tiers').delete().eq('id', id); setMembershipTiers(prev => (prev || []).filter(t => t.id !== id)); },
-    addBulkDiscount: async (r) => { const payload = { ...r, id: `r-${Date.now()}` }; if(supabase) await supabase.from('bulk_discounts').insert(payload); setBulkDiscounts(prev => [...(prev || []), payload]); },
-    updateBulkDiscount: async (r) => { if(supabase) await supabase.from('bulk_discounts').update(r).eq('id', r.id); setBulkDiscounts(prev => (prev || []).map(rule => rule.id === r.id ? r : rule)); },
-    deleteBulkDiscount: async (id) => { if(supabase) await supabase.from('bulk_discounts').delete().eq('id', id); setBulkDiscounts(prev => (prev || []).filter(r => r.id !== id)); },
-    saveSimulation: async (s) => { if(supabase) await supabase.from('simulations').upsert(s); setSimulations(prev => { const others = (prev || []).filter(item => item.id !== s.id); return [...others, hydrateDates(s)]; }); },
-    deleteSimulation: async (id) => { if(supabase) await supabase.from('simulations').delete().eq('id', id); setSimulations(prev => (prev || []).filter(s => s.id !== id)); },
-    updateLoyaltyConfig: async (c) => { if(supabase) await supabase.from('loyalty_config').upsert({ ...c, id: 'global' }); setLoyaltyConfig(c); },
-    updateBrandConfig: async (c) => { if(supabase) await supabase.from('brand_config').upsert({ ...c, id: 'global' }); setBrandConfig(c); },
-    voidTransaction: async (txId) => { if(supabase) await supabase.from('transactions').update({ status: OrderStatus.VOIDED }).eq('id', txId); setTransactions(prev => (prev || []).map(tx => tx.id === txId ? { ...tx, status: OrderStatus.VOIDED } : tx)); },
-    cloneOutletSetup: async (fid, tid) => { if(!supabase) return; setIsSaving(true); await fetchFromCloud(); setIsSaving(false); },
-    syncToCloud: () => { fetchFromCloud(); },
+    addWIPRecipe: async (recipe) => {
+      const payload = { ...recipe, id: `wip-${Date.now()}` };
+      const next = [...(wipRecipes || []), hydrateDates(payload)];
+      setWipRecipes(next); saveToCache('wip_recipes', next);
+      await executeOrQueue({ table: 'wip_recipes', operation: 'insert', payload });
+    },
+    updateWIPRecipe: async (recipe) => {
+      const next = (wipRecipes || []).map(r => r.id === recipe.id ? hydrateDates(recipe) : r);
+      setWipRecipes(next); saveToCache('wip_recipes', next);
+      await executeOrQueue({ table: 'wip_recipes', operation: 'update', payload: recipe, matchColumn: 'id', matchValue: recipe.id });
+    },
+    deleteWIPRecipe: async (id) => {
+      const next = (wipRecipes || []).filter(r => r.id !== id);
+      setWipRecipes(next); saveToCache('wip_recipes', next);
+      await executeOrQueue({ table: 'wip_recipes', operation: 'delete', matchColumn: 'id', matchValue: id });
+    },
+    addCustomer: async (c) => {
+      const payload = { ...c, id: `c-${Date.now()}`, points: 0, registeredAt: new Date().toISOString(), registeredByStaffId: currentUser?.id, registeredByStaffName: currentUser?.name, registeredAtOutletId: selectedOutletId };
+      const next = [...(customers || []), hydrateDates(payload)];
+      setCustomers(next); saveToCache('customers', next);
+      await executeOrQueue({ table: 'customers', operation: 'insert', payload });
+    },
+    updateCustomer: async (c) => {
+      const next = (customers || []).map(cust => cust.id === c.id ? hydrateDates(c) : cust);
+      setCustomers(next); saveToCache('customers', next);
+      await executeOrQueue({ table: 'customers', operation: 'update', payload: c, matchColumn: 'id', matchValue: c.id });
+    },
+    deleteCustomer: async (id) => {
+      const next = (customers || []).filter(c => c.id !== id);
+      setCustomers(next); saveToCache('customers', next);
+      await executeOrQueue({ table: 'customers', operation: 'delete', matchColumn: 'id', matchValue: id });
+    },
+    addOutlet: async (o) => {
+      const next = [...(outlets || []), hydrateDates(o)];
+      setOutlets(next); saveToCache('outlets', next);
+      await executeOrQueue({ table: 'outlets', operation: 'insert', payload: o });
+    },
+    updateOutlet: async (o) => {
+      const next = (outlets || []).map(out => out.id === o.id ? hydrateDates(o) : out);
+      setOutlets(next); saveToCache('outlets', next);
+      await executeOrQueue({ table: 'outlets', operation: 'update', payload: o, matchColumn: 'id', matchValue: o.id });
+    },
+    deleteOutlet: async (id) => {
+      const next = (outlets || []).filter(o => o.id !== id);
+      setOutlets(next); saveToCache('outlets', next);
+      await executeOrQueue({ table: 'outlets', operation: 'delete', matchColumn: 'id', matchValue: id });
+    },
+    addMembershipTier: async (t) => {
+      const payload = { ...t, id: `t-${Date.now()}` };
+      const next = [...(membershipTiers || []), payload];
+      setMembershipTiers(next); saveToCache('membership_tiers', next);
+      await executeOrQueue({ table: 'membership_tiers', operation: 'insert', payload });
+    },
+    updateMembershipTier: async (t) => {
+      const next = (membershipTiers || []).map(tier => tier.id === t.id ? t : tier);
+      setMembershipTiers(next); saveToCache('membership_tiers', next);
+      await executeOrQueue({ table: 'membership_tiers', operation: 'update', payload: t, matchColumn: 'id', matchValue: t.id });
+    },
+    deleteMembershipTier: async (id) => {
+      const next = (membershipTiers || []).filter(t => t.id !== id);
+      setMembershipTiers(next); saveToCache('membership_tiers', next);
+      await executeOrQueue({ table: 'membership_tiers', operation: 'delete', matchColumn: 'id', matchValue: id });
+    },
+    addBulkDiscount: async (r) => {
+      const payload = { ...r, id: `r-${Date.now()}` };
+      const next = [...(bulkDiscounts || []), payload];
+      setBulkDiscounts(next); saveToCache('bulk_discounts', next);
+      await executeOrQueue({ table: 'bulk_discounts', operation: 'insert', payload });
+    },
+    updateBulkDiscount: async (r) => {
+      const next = (bulkDiscounts || []).map(rule => rule.id === r.id ? r : rule);
+      setBulkDiscounts(next); saveToCache('bulk_discounts', next);
+      await executeOrQueue({ table: 'bulk_discounts', operation: 'update', payload: r, matchColumn: 'id', matchValue: r.id });
+    },
+    deleteBulkDiscount: async (id) => {
+      const next = (bulkDiscounts || []).filter(r => r.id !== id);
+      setBulkDiscounts(next); saveToCache('bulk_discounts', next);
+      await executeOrQueue({ table: 'bulk_discounts', operation: 'delete', matchColumn: 'id', matchValue: id });
+    },
+    saveSimulation: async (s) => {
+      const others = (simulations || []).filter(item => item.id !== s.id);
+      const next = [...others, hydrateDates(s)];
+      setSimulations(next); saveToCache('simulations', next);
+      await executeOrQueue({ table: 'simulations', operation: 'upsert', payload: s });
+    },
+    deleteSimulation: async (id) => {
+      const next = (simulations || []).filter(s => s.id !== id);
+      setSimulations(next); saveToCache('simulations', next);
+      await executeOrQueue({ table: 'simulations', operation: 'delete', matchColumn: 'id', matchValue: id });
+    },
+    updateLoyaltyConfig: async (c) => {
+      setLoyaltyConfig(c); saveToCache('loyalty_config', c);
+      await executeOrQueue({ table: 'loyalty_config', operation: 'upsert', payload: { ...c, id: 'global' } });
+    },
+    updateBrandConfig: async (c) => {
+      setBrandConfig(c); saveToCache('brand_config', c);
+      await executeOrQueue({ table: 'brand_config', operation: 'upsert', payload: { ...c, id: 'global' } });
+    },
+    voidTransaction: async (txId) => {
+      const next = (transactions || []).map(tx => tx.id === txId ? { ...tx, status: OrderStatus.VOIDED } : tx);
+      setTransactions(next); saveToCache('transactions', next);
+      await executeOrQueue({ table: 'transactions', operation: 'update', payload: { status: OrderStatus.VOIDED }, matchColumn: 'id', matchValue: txId });
+    },
+    cloneOutletSetup: async () => {
+      if (!supabase || !isOnline) return;
+      setIsSaving(true);
+      await fetchFromCloud();
+      setIsSaving(false);
+    },
     selectCustomer: setSelectedCustomerId,
     setConnectedPrinter
   };
 
   const filteredTransactions = selectedOutletId === 'all' ? (transactions || []) : (transactions || []).filter(tx => tx.outletId === selectedOutletId);
+  const pendingSyncCount = syncQueue.length;
 
   return (
-    <AppContext.Provider value={{ ...actions, products, categories, inventory, stockTransfers, stockRequests, productionRecords, wipRecipes, transactions, filteredTransactions, outlets, currentUser, isAuthenticated, loginTime, cart, staff, attendance, leaveRequests, selectedOutletId, customers, selectedCustomerId, expenses, expenseTypes, dailyClosings, purchases, connectedPrinter, membershipTiers, bulkDiscounts, simulations, loyaltyConfig, brandConfig, isSaving, isCloudConnected, isInitialLoading, cloudError, cloudConfig }}>
+    <AppContext.Provider value={{ ...actions, products, categories, inventory, stockTransfers, stockRequests, productionRecords, wipRecipes, transactions, filteredTransactions, outlets, currentUser, isAuthenticated, loginTime, cart, staff, attendance, leaveRequests, selectedOutletId, customers, selectedCustomerId, expenses, expenseTypes, dailyClosings, purchases, connectedPrinter, membershipTiers, bulkDiscounts, simulations, loyaltyConfig, brandConfig, isSaving, isCloudConnected, isInitialLoading, cloudError, cloudConfig, isOnline, pendingSyncCount }}>
       {isInitialLoading ? (
         <div className="h-screen w-screen flex flex-col items-center justify-center bg-[#0f172a] text-white">
            <div className="w-16 h-16 border-4 border-orange-500 border-t-transparent rounded-full animate-spin mb-6" style={{ borderColor: brandConfig.primaryColor, borderTopColor: 'transparent' }}></div>
