@@ -14,6 +14,10 @@ export const Inventory: React.FC = () => {
   const [activeTab, setActiveTab] = useState<InventoryItemType>(InventoryItemType.RAW);
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
+  const [originalEditingName, setOriginalEditingName] = useState('');
+  const [editSelectedBranches, setEditSelectedBranches] = useState<string[]>([]);
+  const [existingItemBranches, setExistingItemBranches] = useState<string[]>([]);
+  const [syncMasterToAllBranches, setSyncMasterToAllBranches] = useState(false);
   const [itemToDelete, setItemToDelete] = useState<InventoryItem | null>(null);
   
   const [selectedBranches, setSelectedBranches] = useState<string[]>([]);
@@ -56,6 +60,35 @@ export const Inventory: React.FC = () => {
   });
 
   const filteredLogs = movementLogs.filter(log => log.itemName.toLowerCase().includes(searchTerm.toLowerCase()) || log.ref.toLowerCase().includes(searchTerm.toLowerCase()));
+
+  const openEditModal = (item: InventoryItem) => {
+    const nameKey = item.name.trim().toLowerCase();
+    const matchedOutletIds = Array.from(
+      new Set(
+        (inventory || [])
+          .filter(inv => inv.name.trim().toLowerCase() === nameKey)
+          .map(inv => inv.outletId)
+      )
+    );
+    setEditingItem(item);
+    setOriginalEditingName(item.name);
+    setExistingItemBranches(matchedOutletIds);
+    setEditSelectedBranches(matchedOutletIds);
+    setSyncMasterToAllBranches(false);
+  };
+
+  const handleSaveEdit = async () => {
+    if (!editingItem) return;
+    const additionalOutletIds = editSelectedBranches.filter(
+      oid => !existingItemBranches.includes(oid)
+    );
+    await updateInventoryItem(editingItem, {
+      additionalOutletIds,
+      syncToAllBranches: syncMasterToAllBranches,
+      originalName: originalEditingName
+    });
+    setEditingItem(null);
+  };
 
   const handleAddItem = () => { 
     if (newItem.name && selectedBranches.length > 0) { 
@@ -126,7 +159,7 @@ export const Inventory: React.FC = () => {
                       {isOwner && (
                         <td className="py-4 px-8 text-right">
                           <div className="flex justify-end gap-2">
-                            <button onClick={() => setEditingItem(item)} className="w-8 h-8 bg-blue-50 text-blue-600 rounded-lg flex items-center justify-center">✏️</button>
+                            <button onClick={() => openEditModal(item)} className="w-8 h-8 bg-blue-50 text-blue-600 rounded-lg flex items-center justify-center">✏️</button>
                             <button onClick={() => setItemToDelete(item)} className="w-8 h-8 bg-red-50 text-red-500 rounded-lg flex items-center justify-center">🗑️</button>
                           </div>
                         </td>
@@ -150,7 +183,7 @@ export const Inventory: React.FC = () => {
                         </div>
                         {isOwner && (
                            <div className="flex gap-2">
-                              <button onClick={() => setEditingItem(item)} className="w-8 h-8 bg-blue-50 text-blue-600 rounded-lg flex items-center justify-center">✏️</button>
+                              <button onClick={() => openEditModal(item)} className="w-8 h-8 bg-blue-50 text-blue-600 rounded-lg flex items-center justify-center">✏️</button>
                               <button onClick={() => setItemToDelete(item)} className="w-8 h-8 bg-red-50 text-red-500 rounded-lg flex items-center justify-center">🗑️</button>
                            </div>
                         )}
@@ -290,14 +323,45 @@ export const Inventory: React.FC = () => {
         <div className="fixed inset-0 z-[200] bg-slate-950/90 backdrop-blur-xl flex items-end md:items-center justify-center p-0 md:p-4">
           <div className="bg-white rounded-t-[40px] md:rounded-[48px] w-full max-w-lg p-8 md:p-12 shadow-2xl overflow-y-auto max-h-[92vh] animate-in slide-in-from-bottom-10">
              <div className="flex justify-between items-center mb-8">
-                <h3 className="text-xl font-black uppercase tracking-tighter text-slate-900">Update Data Stok</h3>
+                <div>
+                  <h3 className="text-xl font-black uppercase tracking-tighter text-slate-900">Update Data Stok</h3>
+                  <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest mt-1">{editingItem.name}</p>
+                </div>
                 <button onClick={() => setEditingItem(null)} className="w-10 h-10 bg-slate-50 rounded-full flex items-center justify-center text-slate-400 hover:bg-red-50 hover:text-red-500 transition-colors">✕</button>
              </div>
              
              <div className="space-y-6">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="text-[10px] font-black text-slate-400 uppercase mb-2 block ml-1">Nama Material</label>
+                    <input
+                      type="text"
+                      className="w-full p-4 bg-slate-50 border-2 rounded-2xl font-black text-slate-900 focus:border-orange-500 outline-none"
+                      value={editingItem.name}
+                      onChange={e => setEditingItem({ ...editingItem, name: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-black text-slate-400 uppercase mb-2 block ml-1">Satuan</label>
+                    <select
+                      className="w-full p-4 bg-slate-50 border-2 rounded-2xl font-black text-slate-900 outline-none"
+                      value={editingItem.unit}
+                      onChange={e => setEditingItem({ ...editingItem, unit: e.target.value })}
+                    >
+                      <option value="kg">KILOGRAM (KG)</option>
+                      <option value="gr">GRAM (GR)</option>
+                      <option value="pcs">PCS / BIJI</option>
+                      <option value="btl">BOTOL</option>
+                      <option value="box">BOX / KARDUS</option>
+                      <option value="ml">MILILITER (ML)</option>
+                      <option value="lt">LITER (LT)</option>
+                    </select>
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-2 gap-4">
                    <div>
-                     <label className="text-[10px] font-black text-slate-400 uppercase mb-2 block ml-1">Stok Fisik</label>
+                     <label className="text-[10px] font-black text-slate-400 uppercase mb-2 block ml-1">Stok Fisik (Cabang Ini)</label>
                      <input 
                         type="number" 
                         inputMode="decimal"
@@ -332,6 +396,66 @@ export const Inventory: React.FC = () => {
                       onChange={e => setEditingItem({...editingItem, costPerUnit: parseInt(e.target.value) || 0})} 
                       placeholder="0"
                    />
+                </div>
+
+                {/* AKSES CABANG CHECKLIST */}
+                <div className="p-6 bg-slate-900 rounded-[32px] text-white space-y-3">
+                   <div className="flex justify-between items-center">
+                      <p className="text-[9px] font-black text-orange-500 uppercase tracking-[0.2em]">Akses Cabang</p>
+                      <span className="text-[8px] font-bold text-slate-400 uppercase">Cabang baru mulai stok 0</span>
+                   </div>
+                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {outlets.map(o => {
+                        const alreadyExists = existingItemBranches.includes(o.id);
+                        const isChecked = editSelectedBranches.includes(o.id);
+                        return (
+                          <label
+                            key={o.id}
+                            className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border-2 cursor-pointer transition-all ${
+                              isChecked
+                                ? 'bg-orange-500/15 border-orange-500 text-white'
+                                : 'bg-white/5 border-white/10 text-white/60 hover:border-white/25'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                disabled={alreadyExists}
+                                onChange={() => {
+                                  if (alreadyExists) return;
+                                  setEditSelectedBranches(prev =>
+                                    prev.includes(o.id) ? prev.filter(id => id !== o.id) : [...prev, o.id]
+                                  );
+                                }}
+                                className="accent-orange-500 w-4 h-4 rounded shrink-0"
+                              />
+                              <span className="text-[10px] font-black uppercase truncate">{o.name}</span>
+                            </div>
+                            <span className={`text-[7px] font-black uppercase px-1.5 py-0.5 rounded shrink-0 ${
+                              alreadyExists ? 'bg-emerald-500/20 text-emerald-300' : isChecked ? 'bg-orange-500 text-white' : 'bg-white/10 text-white/40'
+                            }`}>
+                              {alreadyExists ? 'Aktif' : isChecked ? '+ Baru (0)' : 'Belum'}
+                            </span>
+                          </label>
+                        );
+                      })}
+                   </div>
+                </div>
+
+                {/* TOGGLE SINKRONISASI MASTER ATRIBUT */}
+                <div className="p-5 bg-indigo-50 rounded-[28px] border border-indigo-100 flex items-center justify-between gap-4">
+                   <div>
+                      <p className="text-[10px] font-black text-indigo-900 uppercase">Terapkan perubahan harga/satuan/resep ke semua cabang</p>
+                      <p className="text-[8px] font-bold text-indigo-500 uppercase mt-0.5">Update HPP, satuan, limit & izin kasir di semua cabang tanpa mengubah stok fisik</p>
+                   </div>
+                   <button
+                     type="button"
+                     onClick={() => setSyncMasterToAllBranches(prev => !prev)}
+                     className={`w-12 h-6 rounded-full relative transition-all shrink-0 ${syncMasterToAllBranches ? 'bg-indigo-600' : 'bg-slate-300'}`}
+                   >
+                     <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-all ${syncMasterToAllBranches ? 'right-1' : 'left-1'}`}></div>
+                   </button>
                 </div>
 
                 <div className="p-6 bg-slate-50 rounded-[32px] border border-slate-100 space-y-4">
@@ -370,7 +494,7 @@ export const Inventory: React.FC = () => {
 
                 <div className="flex gap-3 pt-4">
                   <button onClick={() => setEditingItem(null)} className="flex-1 py-4 text-slate-400 font-black text-[10px] uppercase tracking-widest">Batal</button>
-                  <button onClick={() => { updateInventoryItem(editingItem); setEditingItem(null); }} className="flex-[2] py-4 bg-slate-900 text-white rounded-2xl font-black uppercase text-[10px] shadow-xl hover:bg-orange-600 transition-all tracking-widest">Simpan Data 💾</button>
+                  <button onClick={handleSaveEdit} className="flex-[2] py-4 bg-slate-900 text-white rounded-2xl font-black uppercase text-[10px] shadow-xl hover:bg-orange-600 transition-all tracking-widest">Simpan Data 💾</button>
                 </div>
              </div>
           </div>

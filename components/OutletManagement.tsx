@@ -4,10 +4,14 @@ import { useApp } from '../store';
 import { Outlet } from '../types';
 
 export const OutletManagement: React.FC = () => {
-  const { outlets, addOutlet, updateOutlet, deleteOutlet, staff, transactions } = useApp();
+  const { outlets, addOutlet, updateOutlet, deleteOutlet, staff, transactions, inventory, products, wipRecipes, cloneOutletSetup, isSaving } = useApp();
   const [showModal, setShowModal] = useState(false);
   const [editingOutlet, setEditingOutlet] = useState<Outlet | null>(null);
   const [isGettingLocation, setIsGettingLocation] = useState(false);
+  const [showCloneModal, setShowCloneModal] = useState(false);
+  const [cloneFromId, setCloneFromId] = useState('');
+  const [cloneToId, setCloneToId] = useState('');
+  const [cloneNotice, setCloneNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
   const [formData, setFormData] = useState<Partial<Outlet>>({
     name: '',
@@ -42,19 +46,43 @@ export const OutletManagement: React.FC = () => {
     setEditingOutlet(null);
   };
 
+  const openCloneModal = (targetId?: string) => {
+    const defaultSource = outlets.find(o => o.id !== targetId)?.id || outlets[0]?.id || '';
+    const defaultTarget = targetId || outlets.find(o => o.id !== defaultSource)?.id || '';
+    setCloneFromId(defaultSource);
+    setCloneToId(defaultTarget);
+    setCloneNotice(null);
+    setShowCloneModal(true);
+  };
+
+  const handleCloneSetup = async () => {
+    const res = await cloneOutletSetup(cloneFromId, cloneToId);
+    setCloneNotice({ type: res.success ? 'success' : 'error', message: res.message });
+  };
+
   return (
     <div className="p-4 md:p-8 h-full overflow-y-auto custom-scrollbar bg-slate-50/50 pb-24 md:pb-8">
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8">
         <div>
           <h2 className="text-xl md:text-2xl font-black text-slate-800 uppercase tracking-tighter">Manajemen Cabang</h2>
-          <p className="text-slate-500 font-medium italic text-[10px] uppercase tracking-widest">Konfigurasi operasional outlet Mozza Boy</p>
+          <p className="text-slate-500 font-medium italic text-[10px] uppercase tracking-widest">Konfigurasi operasional & sinkronisasi master data antar outlet</p>
         </div>
-        <button 
-          onClick={() => { setEditingOutlet(null); setFormData({ name: '', address: '', openTime: '10:00', closeTime: '18:00', latitude: 0, longitude: 0 }); setShowModal(true); }}
-          className="w-full md:w-auto px-6 py-4 bg-slate-900 text-white rounded-2xl font-black text-[10px] uppercase shadow-xl hover:bg-orange-500 transition-all"
-        >
-          + Cabang Baru
-        </button>
+        <div className="flex flex-col sm:flex-row gap-2 w-full md:w-auto">
+          {outlets.length >= 2 && (
+            <button
+              onClick={() => openCloneModal()}
+              className="w-full md:w-auto px-5 py-4 bg-indigo-600 text-white rounded-2xl font-black text-[10px] uppercase shadow-xl hover:bg-indigo-700 transition-all"
+            >
+              🔄 Sinkronkan Item & Menu dari Cabang Lain
+            </button>
+          )}
+          <button 
+            onClick={() => { setEditingOutlet(null); setFormData({ name: '', address: '', openTime: '10:00', closeTime: '18:00', latitude: 0, longitude: 0 }); setShowModal(true); }}
+            className="w-full md:w-auto px-6 py-4 bg-slate-900 text-white rounded-2xl font-black text-[10px] uppercase shadow-xl hover:bg-orange-500 transition-all"
+          >
+            + Cabang Baru
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-6">
@@ -106,6 +134,15 @@ export const OutletManagement: React.FC = () => {
                   <p className="text-sm font-black text-orange-600">Rp {(revenue/1000).toFixed(0)}k</p>
                 </div>
               </div>
+
+              {outlets.length >= 2 && (
+                <button
+                  onClick={() => openCloneModal(outlet.id)}
+                  className="mt-4 w-full py-3 bg-indigo-50 hover:bg-indigo-600 text-indigo-600 hover:text-white rounded-2xl font-black text-[9px] uppercase tracking-widest transition-all relative z-10"
+                >
+                  🔄 Sinkronkan Item & Menu dari Cabang Lain
+                </button>
+              )}
             </div>
           );
         })}
@@ -165,6 +202,109 @@ export const OutletManagement: React.FC = () => {
              <div className="p-6 md:p-10 border-t border-slate-50 bg-slate-50/50 shrink-0 pb-safe">
                 <button onClick={handleSave} className="w-full py-5 bg-orange-500 text-white rounded-2xl font-black text-xs uppercase tracking-widest shadow-xl">SIMPAN KONFIGURASI 🚀</button>
              </div>
+          </div>
+        </div>
+      )}
+
+      {showCloneModal && (
+        <div className="fixed inset-0 z-[210] bg-slate-900/95 backdrop-blur-xl flex items-center justify-center p-4 overflow-y-auto no-scrollbar">
+          <div className="bg-white rounded-[36px] md:rounded-[44px] w-full max-w-lg flex flex-col shadow-2xl overflow-hidden">
+            <div className="p-6 md:p-8 border-b border-slate-100 flex justify-between items-center">
+              <div>
+                <h3 className="text-lg md:text-xl font-black text-slate-800 uppercase tracking-tighter">Sinkronkan Item & Menu</h3>
+                <p className="text-[9px] font-black text-indigo-500 uppercase tracking-widest mt-0.5">1-Klik Clone Master Data Antar Cabang</p>
+              </div>
+              <button onClick={() => setShowCloneModal(false)} className="w-10 h-10 bg-slate-50 rounded-full flex items-center justify-center text-slate-400 text-xl">✕</button>
+            </div>
+
+            <div className="p-6 md:p-8 space-y-5 overflow-y-auto max-h-[75vh] custom-scrollbar">
+              <div className="p-4 bg-indigo-50 border border-indigo-100 rounded-2xl text-[11px] font-bold text-indigo-800 leading-relaxed">
+                Menyalin seluruh Bahan Baku (stok awal <b>0</b>), Produk Menu + Resep BoM, Kategori, Resep WIP, dan Jenis Pengeluaran yang belum ada di cabang tujuan tanpa menimpa item yang sudah ada.
+              </div>
+
+              <div>
+                <label className="text-[10px] font-black text-slate-400 uppercase mb-2 block ml-1">Cabang Sumber (Data Asal)</label>
+                <select
+                  className="w-full p-4 bg-slate-50 border-2 border-slate-100 rounded-2xl font-black text-xs text-slate-800 outline-none focus:border-indigo-500"
+                  value={cloneFromId}
+                  onChange={e => {
+                    setCloneFromId(e.target.value);
+                    setCloneNotice(null);
+                  }}
+                >
+                  <option value="">-- Pilih Cabang Sumber --</option>
+                  {outlets.map(o => (
+                    <option key={o.id} value={o.id}>{o.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="text-[10px] font-black text-slate-400 uppercase mb-2 block ml-1">Cabang Tujuan (Penerima)</label>
+                <select
+                  className="w-full p-4 bg-slate-50 border-2 border-slate-100 rounded-2xl font-black text-xs text-slate-800 outline-none focus:border-indigo-500"
+                  value={cloneToId}
+                  onChange={e => {
+                    setCloneToId(e.target.value);
+                    setCloneNotice(null);
+                  }}
+                >
+                  <option value="">-- Pilih Cabang Tujuan --</option>
+                  {outlets.map(o => (
+                    <option key={o.id} value={o.id}>{o.name}</option>
+                  ))}
+                </select>
+              </div>
+
+              {cloneFromId && (
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100 text-center">
+                    <p className="text-[8px] font-black text-slate-400 uppercase">Inventory Sumber</p>
+                    <p className="text-sm font-black text-slate-800 mt-0.5">
+                      {inventory.filter(i => i.outletId === cloneFromId).length}
+                    </p>
+                  </div>
+                  <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100 text-center">
+                    <p className="text-[8px] font-black text-slate-400 uppercase">Menu Aktif</p>
+                    <p className="text-sm font-black text-slate-800 mt-0.5">
+                      {products.filter(p => p.outletSettings?.[cloneFromId] ? p.outletSettings[cloneFromId].isAvailable : p.isAvailable).length}
+                    </p>
+                  </div>
+                  <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100 text-center">
+                    <p className="text-[8px] font-black text-slate-400 uppercase">Resep WIP</p>
+                    <p className="text-sm font-black text-slate-800 mt-0.5">
+                      {wipRecipes.filter(r => !r.assignedOutletIds || r.assignedOutletIds.length === 0 || r.assignedOutletIds.includes(cloneFromId)).length}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {cloneNotice && (
+                <div className={`p-4 rounded-2xl border text-[11px] font-bold ${
+                  cloneNotice.type === 'success'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                    : 'bg-rose-50 border-rose-200 text-rose-700'
+                }`}>
+                  {cloneNotice.message}
+                </div>
+              )}
+            </div>
+
+            <div className="p-6 md:p-8 border-t border-slate-100 bg-slate-50/50 flex gap-3">
+              <button
+                onClick={() => setShowCloneModal(false)}
+                className="px-5 py-4 bg-white border border-slate-200 text-slate-500 rounded-2xl font-black text-[10px] uppercase tracking-widest"
+              >
+                Tutup
+              </button>
+              <button
+                onClick={handleCloneSetup}
+                disabled={isSaving || !cloneFromId || !cloneToId || cloneFromId === cloneToId}
+                className="flex-1 py-4 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest shadow-xl transition-all"
+              >
+                {isSaving ? 'MEMPROSES...' : 'SINKRONKAN SEKARANG ⚡'}
+              </button>
+            </div>
           </div>
         </div>
       )}

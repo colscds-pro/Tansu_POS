@@ -9,7 +9,8 @@ export const Maintenance: React.FC = () => {
     resetOutletData, resetGlobalData, 
     currentUser, outlets, brandConfig, updateBrandConfig,
     exportTableToCSV, resetAttendanceLogs, importCSVToTable,
-    cloudConfig, saveCloudConfig, isCloudConnected, cloudError, syncToCloud, pendingSyncCount, isSaving
+    cloudConfig, saveCloudConfig, isCloudConnected, cloudError, syncToCloud, pendingSyncCount, isSaving,
+    cloneOutletSetup
   } = useApp();
   
   const [targetOutletId, setTargetOutletId] = useState('');
@@ -17,6 +18,8 @@ export const Maintenance: React.FC = () => {
   const [showGlobalResetConfirm, setShowGlobalResetConfirm] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [showSQLModal, setShowSQLModal] = useState(false);
+  const [cloneSourceId, setCloneSourceId] = useState('');
+  const [cloneTargetId, setCloneTargetId] = useState('');
   
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' | 'info' | null }>({ message: '', type: null });
 
@@ -34,6 +37,15 @@ export const Maintenance: React.FC = () => {
   useEffect(() => {
     setTempCloud(cloudConfig);
   }, [cloudConfig]);
+
+  useEffect(() => {
+    if (outlets.length >= 1 && !cloneSourceId) {
+      setCloneSourceId(outlets[0].id);
+    }
+    if (outlets.length >= 2 && !cloneTargetId) {
+      setCloneTargetId(outlets[1].id);
+    }
+  }, [outlets, cloneSourceId, cloneTargetId]);
 
   useEffect(() => {
     if (toast.type && toast.type !== 'info') {
@@ -335,6 +347,55 @@ INSERT INTO brand_config (id, name, tagline, "primaryColor") VALUES ('global', '
                 className="w-full md:w-auto px-12 py-5 bg-slate-900 text-white rounded-3xl font-black text-xs uppercase tracking-[0.2em] shadow-xl hover:bg-emerald-600 transition-all active:scale-95 disabled:opacity-50"
               >
                 {isProcessing ? 'MENYIMPAN...' : 'UPDATE IDENTITAS BISNIS 🚀'}
+              </button>
+           </div>
+        </div>
+
+        {/* SYNC / CLONE MASTER DATA ANTAR CABANG */}
+        <div className="bg-white p-8 md:p-10 rounded-[48px] border-2 border-indigo-100 shadow-sm space-y-6">
+           <div className="flex items-center gap-3">
+              <div className="w-12 h-12 bg-indigo-50 text-indigo-600 rounded-2xl flex items-center justify-center text-2xl shadow-inner">🔄</div>
+              <div>
+                 <h3 className="text-xl font-black text-slate-800 uppercase tracking-tight">Sinkronisasi Master Data Antar Cabang</h3>
+                 <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">Salin Inventory (Stok 0), Produk Menu + BoM, Kategori, Resep WIP & Jenis Pengeluaran tanpa duplikasi</p>
+              </div>
+           </div>
+
+           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+              <div>
+                 <label className="text-[9px] font-black text-slate-400 uppercase mb-2 block ml-1">Cabang Sumber</label>
+                 <select
+                   className="w-full p-4 bg-slate-50 border-2 rounded-2xl font-black text-xs text-slate-900 outline-none focus:border-indigo-500"
+                   value={cloneSourceId}
+                   onChange={e => setCloneSourceId(e.target.value)}
+                 >
+                   {outlets.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
+                 </select>
+              </div>
+              <div>
+                 <label className="text-[9px] font-black text-slate-400 uppercase mb-2 block ml-1">Cabang Tujuan</label>
+                 <select
+                   className="w-full p-4 bg-slate-50 border-2 rounded-2xl font-black text-xs text-slate-900 outline-none focus:border-indigo-500"
+                   value={cloneTargetId}
+                   onChange={e => setCloneTargetId(e.target.value)}
+                 >
+                   {outlets.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
+                 </select>
+              </div>
+              <button
+                disabled={isProcessing || isSaving || outlets.length < 2 || !cloneSourceId || !cloneTargetId || cloneSourceId === cloneTargetId}
+                onClick={async () => {
+                  setIsProcessing(true);
+                  try {
+                    const res = await cloneOutletSetup(cloneSourceId, cloneTargetId);
+                    setToast({ message: res.message, type: res.success ? 'success' : 'error' });
+                  } finally {
+                    setIsProcessing(false);
+                  }
+                }}
+                className="w-full py-4 px-6 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest shadow-xl transition-all active:scale-95 disabled:opacity-40"
+              >
+                {isProcessing || isSaving ? 'MENYINKRONKAN...' : 'Sinkronkan Item & Menu dari Cabang Lain ⚡'}
               </button>
            </div>
         </div>

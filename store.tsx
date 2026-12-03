@@ -46,8 +46,20 @@ interface AppState {
   products: Product[]; categories: Category[]; inventory: InventoryItem[]; stockTransfers: StockTransfer[]; stockRequests: StockRequest[]; productionRecords: ProductionRecord[]; wipRecipes: WIPRecipe[]; transactions: Transaction[]; filteredTransactions: Transaction[]; outlets: Outlet[]; currentUser: StaffMember | null; isAuthenticated: boolean; loginTime: Date | null; cart: CartItem[]; staff: StaffMember[]; attendance: Attendance[]; leaveRequests: LeaveRequest[]; selectedOutletId: string; customers: Customer[]; selectedCustomerId: string | null; expenses: Expense[]; expenseTypes: ExpenseType[]; dailyClosings: DailyClosing[]; purchases: Purchase[]; connectedPrinter: any | null; membershipTiers: MembershipTier[]; bulkDiscounts: BulkDiscountRule[]; simulations: MenuSimulation[]; loyaltyConfig: LoyaltyConfig; brandConfig: BrandConfig; isSaving: boolean; isCloudConnected: boolean; isInitialLoading: boolean; cloudError: string | null; cloudConfig: { url: string; key: string }; isOnline: boolean; pendingSyncCount: number;
 }
 
+interface CloneSetupResult {
+  success: boolean;
+  message: string;
+  counts?: {
+    inventory: number;
+    products: number;
+    categories: number;
+    wipRecipes: number;
+    expenseTypes: number;
+  };
+}
+
 interface AppActions {
-  login: (username: string, password?: string) => Promise<{ success: boolean; message?: string }>; logout: () => void; clearSession: () => void; switchOutlet: (id: string) => void; addToCart: (product: Product) => void; removeFromCart: (productId: string) => void; updateCartQuantity: (productId: string, delta: number) => void; clearCart: () => void; checkout: (paymentMethod: PaymentMethod, redeemPoints?: number, membershipDiscount?: number, bulkDiscount?: number) => Promise<void>; addStaff: (member: StaffMember) => Promise<void>; updateStaff: (member: StaffMember) => Promise<void>; deleteStaff: (id: string) => Promise<void>; clockIn: (lat?: number, lng?: number, notes?: string) => Promise<{ success: boolean; message?: string }>; clockOut: () => Promise<void>; submitLeave: (leave: any) => Promise<void>; updateLeaveStatus: (id: string, status: 'APPROVED' | 'REJECTED') => Promise<void>; addProduct: (product: Product) => Promise<void>; updateProduct: (product: Product) => Promise<void>; deleteProduct: (id: string) => Promise<void>; addInventoryItem: (item: any, outletIds?: string[]) => Promise<void>; updateInventoryItem: (item: InventoryItem) => Promise<void>; deleteInventoryItem: (id: string) => Promise<void>; performClosing: (actualCash: number, notes: string, openingBalance: number, shiftName: string) => Promise<void>; addPurchase: (purchase: { inventoryItemId: string; quantity: number; unitPrice: number; requestId?: string }) => Promise<void>; selectCustomer: (id: string | null) => void; addCustomer: (customer: any) => Promise<void>; updateCustomer: (customer: Customer) => Promise<void>; deleteCustomer: (id: string) => Promise<void>; addOutlet: (outlet: Outlet) => Promise<void>; updateOutlet: (outlet: Outlet) => Promise<void>; deleteOutlet: (id: string) => Promise<void>; setConnectedPrinter: (device: any) => void; processProduction: (data: { resultItemId: string; resultQuantity: number; components: { inventoryItemId: string; quantity: number }[] }) => Promise<void>; addWIPRecipe: (recipe: Omit<WIPRecipe, 'id'>) => Promise<void>; updateWIPRecipe: (recipe: WIPRecipe) => Promise<void>; deleteWIPRecipe: (id: string) => Promise<void>; transferStock: (from: string, to: string, item: string, qty: number) => Promise<void>; respondToTransfer: (id: string, status: 'ACCEPTED' | 'REJECTED') => Promise<void>; addMembershipTier: (tier: any) => Promise<void>; updateMembershipTier: (tier: any) => Promise<void>; deleteMembershipTier: (id: string) => Promise<void>; addBulkDiscount: (rule: any) => Promise<void>; updateBulkDiscount: (rule: any) => Promise<void>; deleteBulkDiscount: (id: string) => Promise<void>; saveSimulation: (sim: MenuSimulation) => Promise<void>; deleteSimulation: (id: string) => Promise<void>; updateLoyaltyConfig: (config: LoyaltyConfig) => Promise<void>; updateBrandConfig: (config: BrandConfig) => Promise<void>; resetOutletData: (outletId: string) => Promise<void>; voidTransaction: (txId: string) => Promise<void>; fetchFromCloud: () => Promise<void>; cloneOutletSetup: (fromOutletId: string, toOutletId: string) => Promise<void>; resetGlobalData: () => Promise<void>; resetAttendanceLogs: () => Promise<void>; syncToCloud: () => Promise<void>; exportTableToCSV: (table: string) => void; importCSVToTable: (table: string, csv: string) => Promise<boolean>; addExpense: (expense: any) => Promise<void>; updateExpense: (id: string, d: Partial<Expense>) => Promise<void>; deleteExpense: (id: string) => Promise<void>; addExpenseType: (name: string) => Promise<void>; updateExpenseType: (id: string, name: string) => Promise<void>; deleteExpenseType: (id: string) => Promise<void>; addCategory: (name: string) => Promise<void>; updateCategory: (id: string, name: string) => Promise<void>; deleteCategory: (id: string) => Promise<void>; reorderCategories: (newList: Category[]) => Promise<void>;
+  login: (username: string, password?: string) => Promise<{ success: boolean; message?: string }>; logout: () => void; clearSession: () => void; switchOutlet: (id: string) => void; addToCart: (product: Product) => void; removeFromCart: (productId: string) => void; updateCartQuantity: (productId: string, delta: number) => void; clearCart: () => void; checkout: (paymentMethod: PaymentMethod, redeemPoints?: number, membershipDiscount?: number, bulkDiscount?: number) => Promise<void>; addStaff: (member: StaffMember) => Promise<void>; updateStaff: (member: StaffMember) => Promise<void>; deleteStaff: (id: string) => Promise<void>; clockIn: (lat?: number, lng?: number, notes?: string) => Promise<{ success: boolean; message?: string }>; clockOut: () => Promise<void>; submitLeave: (leave: any) => Promise<void>; updateLeaveStatus: (id: string, status: 'APPROVED' | 'REJECTED') => Promise<void>; addProduct: (product: Product, options?: { syncMasterToAllBranches?: boolean }) => Promise<void>; updateProduct: (product: Product, options?: { syncMasterToAllBranches?: boolean; newlyEnabledOutletIds?: string[] }) => Promise<void>; deleteProduct: (id: string) => Promise<void>; addInventoryItem: (item: any, outletIds?: string[]) => Promise<void>; updateInventoryItem: (item: InventoryItem, options?: { additionalOutletIds?: string[]; syncToAllBranches?: boolean; originalName?: string }) => Promise<void>; deleteInventoryItem: (id: string) => Promise<void>; performClosing: (actualCash: number, notes: string, openingBalance: number, shiftName: string) => Promise<void>; addPurchase: (purchase: { inventoryItemId: string; quantity: number; unitPrice: number; requestId?: string }) => Promise<void>; selectCustomer: (id: string | null) => void; addCustomer: (customer: any) => Promise<void>; updateCustomer: (customer: Customer) => Promise<void>; deleteCustomer: (id: string) => Promise<void>; addOutlet: (outlet: Outlet) => Promise<void>; updateOutlet: (outlet: Outlet) => Promise<void>; deleteOutlet: (id: string) => Promise<void>; setConnectedPrinter: (device: any) => void; processProduction: (data: { resultItemId: string; resultQuantity: number; components: { inventoryItemId: string; quantity: number }[] }) => Promise<void>; addWIPRecipe: (recipe: Omit<WIPRecipe, 'id'>) => Promise<void>; updateWIPRecipe: (recipe: WIPRecipe) => Promise<void>; deleteWIPRecipe: (id: string) => Promise<void>; transferStock: (from: string, to: string, item: string, qty: number) => Promise<void>; respondToTransfer: (id: string, status: 'ACCEPTED' | 'REJECTED') => Promise<void>; addMembershipTier: (tier: any) => Promise<void>; updateMembershipTier: (tier: any) => Promise<void>; deleteMembershipTier: (id: string) => Promise<void>; addBulkDiscount: (rule: any) => Promise<void>; updateBulkDiscount: (rule: any) => Promise<void>; deleteBulkDiscount: (id: string) => Promise<void>; saveSimulation: (sim: MenuSimulation) => Promise<void>; deleteSimulation: (id: string) => Promise<void>; updateLoyaltyConfig: (config: LoyaltyConfig) => Promise<void>; updateBrandConfig: (config: BrandConfig) => Promise<void>; resetOutletData: (outletId: string) => Promise<void>; voidTransaction: (txId: string) => Promise<void>; fetchFromCloud: () => Promise<void>; cloneOutletSetup: (fromOutletId: string, toOutletId: string) => Promise<CloneSetupResult>; resetGlobalData: () => Promise<void>; resetAttendanceLogs: () => Promise<void>; syncToCloud: () => Promise<void>; exportTableToCSV: (table: string) => void; importCSVToTable: (table: string, csv: string) => Promise<boolean>; addExpense: (expense: any) => Promise<void>; updateExpense: (id: string, d: Partial<Expense>) => Promise<void>; deleteExpense: (id: string) => Promise<void>; addExpenseType: (name: string) => Promise<void>; updateExpenseType: (id: string, name: string) => Promise<void>; deleteExpenseType: (id: string) => Promise<void>; addCategory: (name: string) => Promise<void>; updateCategory: (id: string, name: string) => Promise<void>; deleteCategory: (id: string) => Promise<void>; reorderCategories: (newList: Category[]) => Promise<void>;
   saveCloudConfig: (url: string, key: string) => void;
 }
 
@@ -902,17 +914,134 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       saveToCache('staff', next);
       await executeOrQueue({ table: 'staff', operation: 'delete', matchColumn: 'id', matchValue: id });
     },
-    addProduct: async (p) => {
-      const next = [...(products || []), p];
-      setProducts(next);
-      saveToCache('products', next);
-      await executeOrQueue({ table: 'products', operation: 'insert', payload: p });
+    addProduct: async (p, options) => {
+      const normalizedProduct: Product = { ...p };
+      if (options?.syncMasterToAllBranches) {
+        const syncedSettings: Record<string, { price: number; isAvailable: boolean }> = {};
+        outlets.forEach(o => {
+          const existing = normalizedProduct.outletSettings?.[o.id];
+          syncedSettings[o.id] = {
+            price: normalizedProduct.price,
+            isAvailable: existing ? existing.isAvailable : normalizedProduct.isAvailable
+          };
+        });
+        normalizedProduct.outletSettings = syncedSettings;
+      }
+
+      // Ensure BoM ingredients exist in all active branches for this product (qty: 0 for missing ones)
+      const targetOutletIds = outlets
+        .filter(o => {
+          const s = normalizedProduct.outletSettings?.[o.id];
+          return s ? s.isAvailable : normalizedProduct.isAvailable;
+        })
+        .map(o => o.id);
+
+      const newInventoryItems: InventoryItem[] = [];
+      if (!normalizedProduct.isCombo && (normalizedProduct.bom || []).length > 0 && targetOutletIds.length > 0) {
+        normalizedProduct.bom.forEach((b, bIdx) => {
+          const template = (inventory || []).find(inv => inv.id === b.inventoryItemId);
+          if (!template) return;
+          const templateNameKey = template.name.trim().toLowerCase();
+          targetOutletIds.forEach((oid, oIdx) => {
+            const existsInBranch = (inventory || []).some(
+              inv => inv.outletId === oid && inv.name.trim().toLowerCase() === templateNameKey
+            ) || newInventoryItems.some(
+              inv => inv.outletId === oid && inv.name.trim().toLowerCase() === templateNameKey
+            );
+            if (!existsInBranch) {
+              newInventoryItems.push({
+                id: `inv-${oid}-${Date.now()}-${bIdx}-${oIdx}-${Math.random().toString(36).slice(2, 6)}`,
+                outletId: oid,
+                name: template.name,
+                unit: template.unit,
+                quantity: 0,
+                minStock: template.minStock || 0,
+                costPerUnit: template.costPerUnit || 0,
+                type: template.type,
+                isCashierOperated: Boolean(template.isCashierOperated),
+                canCashierPurchase: Boolean(template.canCashierPurchase)
+              });
+            }
+          });
+        });
+      }
+
+      const nextProducts = [...(products || []), normalizedProduct];
+      setProducts(nextProducts);
+      saveToCache('products', nextProducts);
+
+      if (newInventoryItems.length > 0) {
+        const nextInv = [...(inventory || []), ...hydrateDates(newInventoryItems)];
+        setInventory(nextInv);
+        saveToCache('inventory', nextInv);
+        await executeOrQueue({ table: 'inventory', operation: 'upsert', payload: newInventoryItems });
+      }
+
+      await executeOrQueue({ table: 'products', operation: 'upsert', payload: normalizedProduct });
     },
-    updateProduct: async (p) => {
-      const next = (products || []).map(m => m.id === p.id ? p : m);
-      setProducts(next);
-      saveToCache('products', next);
-      await executeOrQueue({ table: 'products', operation: 'update', payload: p, matchColumn: 'id', matchValue: p.id });
+    updateProduct: async (p, options) => {
+      const updatedProduct: Product = { ...p };
+      if (options?.syncMasterToAllBranches) {
+        const syncedSettings: Record<string, { price: number; isAvailable: boolean }> = {
+          ...(updatedProduct.outletSettings || {})
+        };
+        outlets.forEach(o => {
+          const prev = syncedSettings[o.id];
+          syncedSettings[o.id] = {
+            price: updatedProduct.price,
+            isAvailable: prev ? prev.isAvailable : updatedProduct.isAvailable
+          };
+        });
+        updatedProduct.outletSettings = syncedSettings;
+      }
+
+      const activeBranchIds = outlets
+        .filter(o => updatedProduct.outletSettings?.[o.id]?.isAvailable === true)
+        .map(o => o.id);
+      const checkOutletIds = Array.from(new Set([...(options?.newlyEnabledOutletIds || []), ...activeBranchIds]));
+
+      const newInventoryItems: InventoryItem[] = [];
+      if (!updatedProduct.isCombo && (updatedProduct.bom || []).length > 0 && checkOutletIds.length > 0) {
+        updatedProduct.bom.forEach((b, bIdx) => {
+          const template = (inventory || []).find(inv => inv.id === b.inventoryItemId);
+          if (!template) return;
+          const templateNameKey = template.name.trim().toLowerCase();
+          checkOutletIds.forEach((oid, oIdx) => {
+            const existsInBranch = (inventory || []).some(
+              inv => inv.outletId === oid && inv.name.trim().toLowerCase() === templateNameKey
+            ) || newInventoryItems.some(
+              inv => inv.outletId === oid && inv.name.trim().toLowerCase() === templateNameKey
+            );
+            if (!existsInBranch) {
+              newInventoryItems.push({
+                id: `inv-${oid}-${Date.now()}-${bIdx}-${oIdx}-${Math.random().toString(36).slice(2, 6)}`,
+                outletId: oid,
+                name: template.name,
+                unit: template.unit,
+                quantity: 0,
+                minStock: template.minStock || 0,
+                costPerUnit: template.costPerUnit || 0,
+                type: template.type,
+                isCashierOperated: Boolean(template.isCashierOperated),
+                canCashierPurchase: Boolean(template.canCashierPurchase)
+              });
+            }
+          });
+        });
+      }
+
+      const nextProducts = (products || []).map(m => m.id === updatedProduct.id ? updatedProduct : m);
+      setProducts(nextProducts);
+      saveToCache('products', nextProducts);
+
+      if (newInventoryItems.length > 0) {
+        const nextInv = [...(inventory || []), ...hydrateDates(newInventoryItems)];
+        setInventory(nextInv);
+        saveToCache('inventory', nextInv);
+        await executeOrQueue({ table: 'inventory', operation: 'upsert', payload: newInventoryItems });
+      }
+
+      await executeOrQueue({ table: 'products', operation: 'upsert', payload: updatedProduct });
     },
     deleteProduct: async (id) => {
       const next = (products || []).filter(m => m.id !== id);
@@ -921,17 +1050,86 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       await executeOrQueue({ table: 'products', operation: 'delete', matchColumn: 'id', matchValue: id });
     },
     addInventoryItem: async (i, oids = []) => {
-      const payloads = (oids.length > 0 ? oids : [selectedOutletId]).map(oid => ({ ...i, id: `inv-${oid}-${Date.now()}`, outletId: oid }));
+      const targetOutlets = oids.length > 0 ? oids : [selectedOutletId];
+      const baseTime = Date.now();
+      const payloads: InventoryItem[] = [];
+      targetOutlets.forEach((oid, idx) => {
+        const alreadyExists = (inventory || []).some(
+          inv => inv.outletId === oid && inv.name.trim().toLowerCase() === (i.name || '').trim().toLowerCase()
+        );
+        if (!alreadyExists) {
+          payloads.push({
+            ...i,
+            id: `inv-${oid}-${baseTime}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+            outletId: oid,
+            quantity: idx === 0 || oid === selectedOutletId ? (i.quantity || 0) : 0
+          });
+        }
+      });
+      if (payloads.length === 0) return;
       const next = [...(inventory || []), ...hydrateDates(payloads)];
       setInventory(next);
       saveToCache('inventory', next);
-      await executeOrQueue({ table: 'inventory', operation: 'insert', payload: payloads });
+      await executeOrQueue({ table: 'inventory', operation: 'upsert', payload: payloads });
     },
-    updateInventoryItem: async (i) => {
-      const next = (inventory || []).map(m => m.id === i.id ? i : m);
+    updateInventoryItem: async (i, options) => {
+      const matchName = (options?.originalName || i.name).trim().toLowerCase();
+      const newNameKey = i.name.trim().toLowerCase();
+      const touchedItems: InventoryItem[] = [];
+
+      let next = (inventory || []).map(m => {
+        if (m.id === i.id) {
+          touchedItems.push(i);
+          return i;
+        }
+        if (
+          options?.syncToAllBranches &&
+          (m.name.trim().toLowerCase() === matchName || m.name.trim().toLowerCase() === newNameKey)
+        ) {
+          const syncedItem: InventoryItem = {
+            ...m,
+            name: i.name,
+            unit: i.unit,
+            minStock: i.minStock,
+            costPerUnit: i.costPerUnit,
+            type: i.type,
+            isCashierOperated: Boolean(i.isCashierOperated),
+            canCashierPurchase: Boolean(i.canCashierPurchase)
+          };
+          touchedItems.push(syncedItem);
+          return syncedItem;
+        }
+        return m;
+      });
+
+      const additionalIds = options?.additionalOutletIds || [];
+      const baseTime = Date.now();
+      additionalIds.forEach((oid, idx) => {
+        if (oid === i.outletId) return;
+        const alreadyExists = next.some(
+          m => m.outletId === oid && (m.name.trim().toLowerCase() === newNameKey || m.name.trim().toLowerCase() === matchName)
+        );
+        if (!alreadyExists) {
+          const clonedRow: InventoryItem = {
+            id: `inv-${oid}-${baseTime}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+            outletId: oid,
+            name: i.name,
+            unit: i.unit,
+            quantity: 0,
+            minStock: i.minStock || 0,
+            costPerUnit: i.costPerUnit || 0,
+            type: i.type,
+            isCashierOperated: Boolean(i.isCashierOperated),
+            canCashierPurchase: Boolean(i.canCashierPurchase)
+          };
+          next = [...next, clonedRow];
+          touchedItems.push(clonedRow);
+        }
+      });
+
       setInventory(next);
       saveToCache('inventory', next);
-      await executeOrQueue({ table: 'inventory', operation: 'update', payload: i, matchColumn: 'id', matchValue: i.id });
+      await executeOrQueue({ table: 'inventory', operation: 'upsert', payload: touchedItems });
     },
     deleteInventoryItem: async (id) => {
       const next = (inventory || []).filter(m => m.id !== id);
@@ -1220,11 +1418,239 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setTransactions(next); saveToCache('transactions', next);
       await executeOrQueue({ table: 'transactions', operation: 'update', payload: { status: OrderStatus.VOIDED }, matchColumn: 'id', matchValue: txId });
     },
-    cloneOutletSetup: async () => {
-      if (!supabase || !isOnline) return;
+    cloneOutletSetup: async (fromOutletId, toOutletId) => {
+      if (!fromOutletId || !toOutletId) {
+        return { success: false, message: 'Pilih cabang sumber dan cabang tujuan terlebih dahulu.' };
+      }
+      if (fromOutletId === toOutletId) {
+        return { success: false, message: 'Cabang sumber dan tujuan tidak boleh sama.' };
+      }
+
       setIsSaving(true);
-      await fetchFromCloud();
-      setIsSaving(false);
+      try {
+        const now = Date.now();
+
+        // 1. Clone Inventory Items (match by name so existing items in target branch are never duplicated or wiped)
+        const sourceInv = (inventory || []).filter(i => i.outletId === fromOutletId);
+        const existingTargetInvNames = new Set(
+          (inventory || [])
+            .filter(i => i.outletId === toOutletId)
+            .map(i => i.name.trim().toLowerCase())
+        );
+
+        const clonedInvItems: InventoryItem[] = [];
+        sourceInv.forEach((src, idx) => {
+          const nameKey = src.name.trim().toLowerCase();
+          if (!existingTargetInvNames.has(nameKey)) {
+            existingTargetInvNames.add(nameKey);
+            clonedInvItems.push({
+              id: `inv-${toOutletId}-${now}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+              outletId: toOutletId,
+              name: src.name,
+              unit: src.unit,
+              quantity: 0,
+              minStock: src.minStock || 0,
+              costPerUnit: src.costPerUnit || 0,
+              type: src.type,
+              isCashierOperated: Boolean(src.isCashierOperated),
+              canCashierPurchase: Boolean(src.canCashierPurchase)
+            });
+          }
+        });
+
+        // 2. Ensure Categories referenced by source products exist without duplicate names
+        const existingCatNames = new Set((categories || []).map(c => c.name.trim().toLowerCase()));
+        const existingCatIds = new Set((categories || []).map(c => c.id));
+        const ensuredCategories: Category[] = [];
+        (products || []).forEach((p, idx) => {
+          if (p.categoryId && !existingCatIds.has(p.categoryId)) {
+            const fallbackName = `Kategori ${idx + 1}`;
+            if (!existingCatNames.has(fallbackName.toLowerCase())) {
+              existingCatIds.add(p.categoryId);
+              existingCatNames.add(fallbackName.toLowerCase());
+              ensuredCategories.push({
+                id: p.categoryId,
+                name: fallbackName,
+                sortOrder: (categories || []).length + ensuredCategories.length
+              });
+            }
+          }
+        });
+
+        // 3. Clone / Enable Products (Menu + BoM) for toOutletId, matching by name to prevent duplicates
+        const activeTargetProductNames = new Set(
+          (products || [])
+            .filter(p => p.outletSettings?.[toOutletId]?.isAvailable === true)
+            .map(p => p.name.trim().toLowerCase())
+        );
+
+        const updatedProducts: Product[] = [];
+        const nextProducts = (products || []).map(p => {
+          const srcSetting = p.outletSettings?.[fromOutletId];
+          const isActiveInSource = srcSetting ? srcSetting.isAvailable : p.isAvailable;
+          if (!isActiveInSource) return p;
+
+          const nameKey = p.name.trim().toLowerCase();
+          const alreadyConfiguredInTarget = p.outletSettings?.[toOutletId]?.isAvailable === true;
+          if (alreadyConfiguredInTarget || activeTargetProductNames.has(nameKey)) {
+            return p;
+          }
+
+          activeTargetProductNames.add(nameKey);
+          const sourcePrice = srcSetting?.price ?? p.price ?? 0;
+          const updated: Product = {
+            ...p,
+            outletSettings: {
+              ...(p.outletSettings || {}),
+              [toOutletId]: {
+                price: sourcePrice,
+                isAvailable: true
+              }
+            }
+          };
+          updatedProducts.push(updated);
+          return updated;
+        });
+
+        // Also ensure any BoM inventory items used by cloned products exist in target outlet (with qty: 0)
+        updatedProducts.forEach((prod, pIdx) => {
+          if (prod.isCombo) return;
+          (prod.bom || []).forEach((b, bIdx) => {
+            const template = (inventory || []).find(inv => inv.id === b.inventoryItemId);
+            if (!template) return;
+            const nameKey = template.name.trim().toLowerCase();
+            if (!existingTargetInvNames.has(nameKey)) {
+              existingTargetInvNames.add(nameKey);
+              clonedInvItems.push({
+                id: `inv-${toOutletId}-${now}-bom-${pIdx}-${bIdx}-${Math.random().toString(36).slice(2, 6)}`,
+                outletId: toOutletId,
+                name: template.name,
+                unit: template.unit,
+                quantity: 0,
+                minStock: template.minStock || 0,
+                costPerUnit: template.costPerUnit || 0,
+                type: template.type,
+                isCashierOperated: Boolean(template.isCashierOperated),
+                canCashierPurchase: Boolean(template.canCashierPurchase)
+              });
+            }
+          });
+        });
+
+        // 4. Clone WIP Recipes assigned to fromOutletId -> assign to toOutletId (deduplicate by name)
+        const existingTargetWipNames = new Set(
+          (wipRecipes || [])
+            .filter(r => (r.assignedOutletIds || []).includes(toOutletId))
+            .map(r => r.name.trim().toLowerCase())
+        );
+
+        const updatedWipRecipes: WIPRecipe[] = [];
+        const nextWipRecipes = (wipRecipes || []).map(r => {
+          const isInSource = (r.assignedOutletIds || []).includes(fromOutletId);
+          if (!isInSource) return r;
+
+          const nameKey = r.name.trim().toLowerCase();
+          if (existingTargetWipNames.has(nameKey)) return r;
+
+          existingTargetWipNames.add(nameKey);
+          const updatedRecipe: WIPRecipe = {
+            ...r,
+            assignedOutletIds: Array.from(new Set([...(r.assignedOutletIds || []), toOutletId]))
+          };
+          updatedWipRecipes.push(updatedRecipe);
+          return updatedRecipe;
+        });
+
+        // Ensure WIP recipe result & component inventory items also exist in target outlet (qty: 0)
+        updatedWipRecipes.forEach((recipe, rIdx) => {
+          const refIds = [recipe.resultItemId, ...(recipe.components || []).map(c => c.inventoryItemId)];
+          refIds.forEach((refId, cIdx) => {
+            const template = (inventory || []).find(inv => inv.id === refId);
+            if (!template) return;
+            const nameKey = template.name.trim().toLowerCase();
+            if (!existingTargetInvNames.has(nameKey)) {
+              existingTargetInvNames.add(nameKey);
+              clonedInvItems.push({
+                id: `inv-${toOutletId}-${now}-wip-${rIdx}-${cIdx}-${Math.random().toString(36).slice(2, 6)}`,
+                outletId: toOutletId,
+                name: template.name,
+                unit: template.unit,
+                quantity: 0,
+                minStock: template.minStock || 0,
+                costPerUnit: template.costPerUnit || 0,
+                type: template.type,
+                isCashierOperated: Boolean(template.isCashierOperated),
+                canCashierPurchase: Boolean(template.canCashierPurchase)
+              });
+            }
+          });
+        });
+
+        // 5. Expense Types (global table — ensure deduplicated & synced cleanly)
+        const seenExpNames = new Set<string>();
+        const uniqueExpenseTypes = (expenseTypes || []).filter(et => {
+          const key = et.name.trim().toLowerCase();
+          if (seenExpNames.has(key)) return false;
+          seenExpNames.add(key);
+          return true;
+        });
+
+        // Update local states & localStorage cache FIRST (Offline-First)
+        if (clonedInvItems.length > 0) {
+          const nextInventory = [...(inventory || []), ...hydrateDates(clonedInvItems)];
+          setInventory(nextInventory);
+          saveToCache('inventory', nextInventory);
+        }
+        if (ensuredCategories.length > 0) {
+          const nextCategories = [...(categories || []), ...ensuredCategories];
+          setCategories(nextCategories);
+          saveToCache('categories', nextCategories);
+        }
+        if (updatedProducts.length > 0) {
+          setProducts(nextProducts);
+          saveToCache('products', nextProducts);
+        }
+        if (updatedWipRecipes.length > 0) {
+          setWipRecipes(nextWipRecipes);
+          saveToCache('wip_recipes', nextWipRecipes);
+        }
+
+        // Queue safe upserts to Supabase via foodos_sync_queue / immediate execution
+        if (ensuredCategories.length > 0) {
+          await executeOrQueue({ table: 'categories', operation: 'upsert', payload: ensuredCategories });
+        }
+        if (clonedInvItems.length > 0) {
+          await executeOrQueue({ table: 'inventory', operation: 'upsert', payload: clonedInvItems });
+        }
+        if (updatedProducts.length > 0) {
+          await executeOrQueue({ table: 'products', operation: 'upsert', payload: updatedProducts });
+        }
+        if (updatedWipRecipes.length > 0) {
+          await executeOrQueue({ table: 'wip_recipes', operation: 'upsert', payload: updatedWipRecipes });
+        }
+        if (uniqueExpenseTypes.length > 0) {
+          await executeOrQueue({ table: 'expense_types', operation: 'upsert', payload: uniqueExpenseTypes });
+        }
+
+        const counts = {
+          inventory: clonedInvItems.length,
+          products: updatedProducts.length,
+          wipRecipes: updatedWipRecipes.length,
+          categories: (categories || []).length + ensuredCategories.length,
+          expenseTypes: uniqueExpenseTypes.length
+        };
+
+        const fromName = outlets.find(o => o.id === fromOutletId)?.name || fromOutletId;
+        const toName = outlets.find(o => o.id === toOutletId)?.name || toOutletId;
+
+        return {
+          success: true,
+          message: `Sinkronisasi ${fromName} → ${toName} selesai: ${counts.inventory} bahan baku, ${counts.products} menu, ${counts.wipRecipes} resep WIP disalin.`,
+          counts
+        };
+      } finally {
+        setIsSaving(false);
+      }
     },
     selectCustomer: setSelectedCustomerId,
     setConnectedPrinter

@@ -17,6 +17,7 @@ export const MenuManagement: React.FC = () => {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [activeModalTab, setActiveModalTab] = useState<'info' | 'logic' | 'branches'>('info');
   const [productToDelete, setProductToDelete] = useState<Product | null>(null);
+  const [syncMasterToAllBranches, setSyncMasterToAllBranches] = useState(false);
   
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -31,7 +32,28 @@ export const MenuManagement: React.FC = () => {
   const [pickerModal, setPickerModal] = useState<{rowId: string, type: 'material' | 'product'} | null>(null);
   const [pickerSearch, setPickerSearch] = useState('');
 
-  const handleSaveProduct = () => {
+  const isOutletCheckedForForm = (outletId: string) => {
+    const setting = formData.outletSettings?.[outletId];
+    return setting ? setting.isAvailable : formData.isAvailable !== false;
+  };
+
+  const toggleOutletAccessForForm = (outletId: string) => {
+    const current = formData.outletSettings || {};
+    const currentlyChecked = isOutletCheckedForForm(outletId);
+    const existingPrice = current[outletId]?.price ?? formData.price ?? 0;
+    setFormData({
+      ...formData,
+      outletSettings: {
+        ...current,
+        [outletId]: {
+          price: existingPrice,
+          isAvailable: !currentlyChecked
+        }
+      }
+    });
+  };
+
+  const handleSaveProduct = async () => {
     if (!formData.name || !formData.categoryId) return alert("Nama dan Kategori wajib diisi.");
     
     const finalBOM = currentBOM
@@ -42,23 +64,49 @@ export const MenuManagement: React.FC = () => {
       .filter(c => c.productId && c.quantity > 0)
       .map(({ productId, quantity }) => ({ productId, quantity }));
 
+    // Build explicit outletSettings ensuring checked outlets are active
+    const normalizedSettings: Record<string, OutletSetting> = { ...(formData.outletSettings || {}) };
+    outlets.forEach(o => {
+      const prevSetting = normalizedSettings[o.id];
+      const isChecked = prevSetting ? prevSetting.isAvailable : formData.isAvailable !== false;
+      normalizedSettings[o.id] = {
+        price: syncMasterToAllBranches ? (formData.price || 0) : (prevSetting?.price ?? formData.price ?? 0),
+        isAvailable: isChecked
+      };
+    });
+
+    const newlyEnabledOutletIds = outlets
+      .filter(o => {
+        const wasEnabled = editingProduct?.outletSettings?.[o.id]?.isAvailable === true;
+        const nowEnabled = normalizedSettings[o.id]?.isAvailable === true;
+        return nowEnabled && !wasEnabled;
+      })
+      .map(o => o.id);
+
     const baseData = { 
       ...formData, 
       image: formData.image || `https://api.dicebear.com/7.x/food/svg?seed=${formData.name || Date.now()}`,
       bom: formData.isCombo ? [] : finalBOM,
-      comboItems: formData.isCombo ? finalCombo : []
+      comboItems: formData.isCombo ? finalCombo : [],
+      outletSettings: normalizedSettings
     };
 
     try {
       if (editingProduct) {
-        updateProduct({ ...editingProduct, ...baseData } as Product);
+        await updateProduct({ ...editingProduct, ...baseData } as Product, {
+          syncMasterToAllBranches,
+          newlyEnabledOutletIds
+        });
       } else {
-        addProduct({ ...baseData, id: `p-${Date.now()}` } as Product);
+        await addProduct({ ...baseData, id: `p-${Date.now()}` } as Product, {
+          syncMasterToAllBranches
+        });
       }
       setShowModal(false);
       setEditingProduct(null);
       setCurrentBOM([]);
       setCurrentComboItems([]);
+      setSyncMasterToAllBranches(false);
     } catch (err) {
       alert("Gagal menyimpan ke database.");
     }
@@ -90,6 +138,7 @@ export const MenuManagement: React.FC = () => {
     setFormData(p);
     setCurrentBOM((p.bom || []).map(b => ({ ...b, id: Math.random().toString(36).substr(2, 9) })));
     setCurrentComboItems((p.comboItems || []).map(c => ({ ...c, id: Math.random().toString(36).substr(2, 9) })));
+    setSyncMasterToAllBranches(false);
     setActiveModalTab('info');
     setShowModal(true);
   };
@@ -152,9 +201,14 @@ export const MenuManagement: React.FC = () => {
         <button 
           onClick={() => {
             setEditingProduct(null);
-            setFormData({ name: '', price: 0, categoryId: categories[0]?.id || '', image: '', bom: [], isAvailable: true, isCombo: false, comboItems: [], outletSettings: {} });
+            const initialSettings: Record<string, OutletSetting> = {};
+            outlets.forEach(o => {
+              initialSettings[o.id] = { price: 0, isAvailable: selectedOutletId === 'all' || o.id === selectedOutletId };
+            });
+            setFormData({ name: '', price: 0, categoryId: categories[0]?.id || '', image: '', bom: [], isAvailable: true, isCombo: false, comboItems: [], outletSettings: initialSettings });
             setCurrentBOM([]);
             setCurrentComboItems([]);
+            setSyncMasterToAllBranches(false);
             setActiveModalTab('info');
             setShowModal(true);
           }}
@@ -249,6 +303,59 @@ export const MenuManagement: React.FC = () => {
                            </div>
                          </div>
                       </div>
+
+                      {/* AKSES CABANG CHECKLIST */}
+                      <div className="p-4 bg-slate-900 rounded-2xl text-white space-y-3">
+                         <div className="flex justify-between items-center">
+                            <p className="text-[9px] font-black text-orange-500 uppercase tracking-[0.2em]">Akses Cabang</p>
+                            <span className="text-[8px] font-bold text-slate-400 uppercase">Bahan BoM baru otomatis dibuat (stok 0)</span>
+                         </div>
+                         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                            {outlets.map(o => {
+                              const checked = isOutletCheckedForForm(o.id);
+                              return (
+                                <label
+                                  key={o.id}
+                                  className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border cursor-pointer transition-all ${
+                                    checked
+                                      ? 'bg-orange-500/15 border-orange-500 text-white'
+                                      : 'bg-white/5 border-white/10 text-white/60 hover:border-white/25'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() => toggleOutletAccessForForm(o.id)}
+                                      className="accent-orange-500 w-3.5 h-3.5 rounded shrink-0"
+                                    />
+                                    <span className="text-[9px] font-black uppercase truncate">{o.name}</span>
+                                  </div>
+                                  <span className={`text-[7px] font-black uppercase px-1.5 py-0.5 rounded shrink-0 ${
+                                    checked ? 'bg-emerald-500/20 text-emerald-300' : 'bg-white/10 text-white/40'
+                                  }`}>
+                                    {checked ? 'Aktif' : 'Off'}
+                                  </span>
+                                </label>
+                              );
+                            })}
+                         </div>
+                      </div>
+
+                      {/* TOGGLE SINKRONISASI MASTER ATRIBUT */}
+                      <div className="p-4 bg-indigo-50 rounded-2xl border border-indigo-100 flex items-center justify-between gap-4">
+                         <div>
+                            <p className="text-[9px] font-black text-indigo-900 uppercase">Terapkan perubahan harga/satuan/resep ke semua cabang</p>
+                            <p className="text-[8px] font-bold text-indigo-500 uppercase mt-0.5">Samakan harga jual & resep BoM di seluruh cabang tanpa mengubah stok fisik</p>
+                         </div>
+                         <button
+                           type="button"
+                           onClick={() => setSyncMasterToAllBranches(prev => !prev)}
+                           className={`w-11 h-6 rounded-full relative transition-all shrink-0 ${syncMasterToAllBranches ? 'bg-indigo-600' : 'bg-slate-300'}`}
+                         >
+                           <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-all ${syncMasterToAllBranches ? 'right-1' : 'left-1'}`}></div>
+                         </button>
+                      </div>
                    </div>
                  )}
 
@@ -324,6 +431,19 @@ export const MenuManagement: React.FC = () => {
                               </div>
                           </div>
                         ))}
+                      </div>
+                      <div className="p-4 bg-indigo-50 rounded-xl border border-indigo-100 flex items-center justify-between gap-4">
+                         <div>
+                            <p className="text-[9px] font-black text-indigo-900 uppercase">Terapkan perubahan harga/satuan/resep ke semua cabang</p>
+                            <p className="text-[8px] font-bold text-indigo-500 uppercase mt-0.5">Saat disimpan, harga cabang ikut disamakan dengan Harga Jual Default</p>
+                         </div>
+                         <button
+                           type="button"
+                           onClick={() => setSyncMasterToAllBranches(prev => !prev)}
+                           className={`w-11 h-6 rounded-full relative transition-all shrink-0 ${syncMasterToAllBranches ? 'bg-indigo-600' : 'bg-slate-300'}`}
+                         >
+                           <div className={`absolute top-1 w-4 h-4 bg-white rounded-full transition-all ${syncMasterToAllBranches ? 'right-1' : 'left-1'}`}></div>
+                         </button>
                       </div>
                    </div>
                  )}
