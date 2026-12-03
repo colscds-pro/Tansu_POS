@@ -1,14 +1,27 @@
-const CACHE_NAME = 'foodos-shell-v4';
-const SHELL_ASSETS = [
-  '/manifest.json'
+const STATIC_CACHE = 'tansu-pos-static-v5';
+const DYNAMIC_CACHE = 'tansu-pos-dynamic-v5';
+
+const PRECACHE_ASSETS = [
+  '/',
+  '/index.html',
+  '/manifest.json',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/icon.svg'
 ];
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE_NAME).then(async (cache) => {
+    caches.open(STATIC_CACHE).then(async (cache) => {
       await Promise.allSettled(
-        SHELL_ASSETS.map((url) => cache.add(url))
+        PRECACHE_ASSETS.map((url) =>
+          fetch(url, { cache: 'reload' })
+            .then((res) => {
+              if (res && res.ok) return cache.put(url, res);
+            })
+            .catch(() => {})
+        )
       );
     })
   );
@@ -16,51 +29,89 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys
-          .filter((key) => key !== CACHE_NAME)
-          .map((key) => caches.delete(key))
+    caches.keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => key !== STATIC_CACHE && key !== DYNAMIC_CACHE)
+            .map((key) => caches.delete(key))
+        )
       )
-    ).then(() => self.clients.claim())
+      .then(() => self.clients.claim())
   );
 });
 
-self.addEventListener('fetch', (event) => {
-  const { request } = event;
-  if (request.method !== 'GET') return;
+const isStaticAsset = (url) => {
+  if (url.origin === 'https://fonts.googleapis.com' || url.origin === 'https://fonts.gstatic.com') {
+    return true;
+  }
+  if (url.origin === self.location.origin) {
+    return /\.(png|jpg|jpeg|svg|gif|webp|ico|woff|woff2|ttf)$/i.test(url.pathname) ||
+      url.pathname === '/manifest.json';
+  }
+  return false;
+};
 
-  const url = new URL(request.url);
-  // Never intercept cross-origin requests (Supabase, CDNs, fonts) or Vite dev modules
-  if (url.origin !== self.location.origin) return;
-  if (
+const isViteDevRequest = (url) => {
+  if (url.origin !== self.location.origin) return false;
+  return (
     url.pathname.startsWith('/@vite') ||
     url.pathname.startsWith('/@react-refresh') ||
     url.pathname.startsWith('/src/') ||
     url.pathname.endsWith('.tsx') ||
     url.pathname.endsWith('.ts') ||
     url.searchParams.has('t')
-  ) {
+  );
+};
+
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  if (request.method !== 'GET') return;
+
+  const url = new URL(request.url);
+  if (isViteDevRequest(url)) return;
+
+  // 1. Cache-First for static assets (icons, fonts, manifest)
+  if (isStaticAsset(url)) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        if (cached) return cached;
+        return fetch(request)
+          .then((networkRes) => {
+            if (networkRes && (networkRes.status === 200 || networkRes.type === 'opaque')) {
+              const clone = networkRes.clone();
+              caches.open(STATIC_CACHE).then((cache) => cache.put(request, clone).catch(() => {}));
+            }
+            return networkRes;
+          })
+          .catch(() => Response.error());
+      })
+    );
     return;
   }
 
-  // Network-first for HTML navigations & JS/CSS bundles so new deploys are never stuck on stale cache
+  // 2. Cross-origin API (e.g. Supabase): Network-First without caching sensitive/stale API mutations
+  if (url.origin !== self.location.origin) {
+    event.respondWith(fetch(request));
+    return;
+  }
+
+  // 3. Network-First for HTML navigations, JS bundles, CSS, and same-origin requests
   event.respondWith(
     fetch(request)
-      .then((networkResponse) => {
-        if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
-          const responseClone = networkResponse.clone();
-          caches.open(CACHE_NAME).then((cache) => {
-            cache.put(request, responseClone).catch(() => {});
-          });
+      .then((networkRes) => {
+        if (networkRes && networkRes.status === 200 && networkRes.type === 'basic') {
+          const clone = networkRes.clone();
+          caches.open(DYNAMIC_CACHE).then((cache) => cache.put(request, clone).catch(() => {}));
         }
-        return networkResponse;
+        return networkRes;
       })
       .catch(async () => {
         const cached = await caches.match(request);
         if (cached) return cached;
         if (request.mode === 'navigate') {
-          return caches.match('/index.html');
+          const fallbackShell = await caches.match('/index.html');
+          if (fallbackShell) return fallbackShell;
         }
         return Response.error();
       })

@@ -2,6 +2,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useApp } from '../store';
 import { UserRole, BrandConfig } from '../types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 export const Maintenance: React.FC = () => {
   const { 
@@ -205,12 +206,15 @@ INSERT INTO brand_config (id, name, tagline, "primaryColor") VALUES ('global', '
               <h2 className="text-3xl font-black text-slate-800 uppercase tracking-tighter">System Maintenance</h2>
               <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mt-1">Branding, Cloud & Recovery Tools</p>
            </div>
-           <button 
-            onClick={() => setShowSQLModal(true)}
-            className="w-full md:w-auto px-8 py-4 bg-indigo-600 text-white rounded-2xl font-black text-[10px] uppercase shadow-xl hover:bg-indigo-700 transition-all flex items-center gap-2"
-           >
-             ⚡ SETUP DATABASE CLOUD
-           </button>
+           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full md:w-auto">
+             <PWAInstallButton variant="card" />
+             <button 
+              onClick={() => setShowSQLModal(true)}
+              className="w-full md:w-auto px-8 py-4 bg-indigo-600 text-white rounded-2xl font-black text-[10px] uppercase shadow-xl hover:bg-indigo-700 transition-all flex items-center justify-center gap-2"
+             >
+               ⚡ SETUP DATABASE CLOUD
+             </button>
+           </div>
         </div>
 
         {/* CLOUD DATABASE SETTINGS */}

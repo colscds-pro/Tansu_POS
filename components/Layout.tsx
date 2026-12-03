@@ -2,6 +2,7 @@
 import React, { useState } from 'react';
 import { useApp } from '../store';
 import { UserRole } from '../types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SidebarProps { activeTab: string; setActiveTab: (tab: string) => void; closeDrawer?: () => void; }
 
@@ -91,6 +92,7 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, closeDrawer 
         })}
       </nav>
       <div className="p-4 border-t border-slate-800 bg-slate-900/50 shrink-0">
+        <PWAInstallButton variant="sidebar" />
         <div className="flex items-center justify-between gap-2 px-3 py-2 bg-slate-800/60 rounded-xl border border-slate-800 mb-3">
           <div className="flex items-center gap-2 min-w-0">
             <span className={`w-2 h-2 rounded-full shrink-0 ${isSaving ? 'bg-indigo-400 animate-ping' : !isOnline || pendingSyncCount > 0 ? 'bg-amber-500' : 'bg-emerald-500'}`}></span>

@@ -1,21 +1,35 @@
-
 {
-  "name": "Mozza Boy Enterprise POS",
-  "short_name": "MozzaPOS",
-  "description": "Platform manajemen outlet Korean Street Food terpadu.",
+  "id": "/",
+  "name": "Tansu Bogor POS",
+  "short_name": "Tansu POS",
+  "description": "Sistem Kasir & Operasional F&B Offline-First Tansu Bogor.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
+  "orientation": "any",
   "background_color": "#0f172a",
-  "theme_color": "#f97316",
+  "theme_color": "#26a269",
   "icons": [
     {
-      "src": "/logo.png",
+      "src": "/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/logo.png",
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
