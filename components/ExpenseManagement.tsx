@@ -45,7 +45,7 @@ export const ExpenseManagement: React.FC = () => {
   const isAdmin = currentUser?.role === UserRole.OWNER || currentUser?.role === UserRole.MANAGER;
   const canManageTypes = currentUser?.permissions.canManageSettings;
 
-  const outletExpenses = expenses.filter(e => e.outletId === selectedOutletId);
+  const outletExpenses = expenses.filter(e => e.outletId === selectedOutletId && e.typeId !== 'purchase-auto' && !e.id?.startsWith('exp-auto-'));
   const todayExpenses = outletExpenses.filter(e => new Date(e.timestamp).toDateString() === new Date().toDateString());
 
   const handleOpenAdd = () => {

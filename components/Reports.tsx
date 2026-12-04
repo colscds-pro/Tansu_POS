@@ -53,13 +53,22 @@ export const Reports: React.FC = () => {
 
     const txs = transactions.filter(t => (selectedOutletId === 'all' || t.outletId === selectedOutletId) && new Date(t.timestamp) >= start && new Date(t.timestamp) <= end);
     const exps = expenses.filter(e => (selectedOutletId === 'all' || e.outletId === selectedOutletId) && new Date(e.timestamp) >= start && new Date(e.timestamp) <= end);
+    const opexExps = exps.filter(e => e.typeId !== 'purchase-auto' && !e.id?.startsWith('exp-auto-'));
     const logs = dailyClosings.filter(l => (selectedOutletId === 'all' || l.outletId === selectedOutletId) && new Date(l.timestamp) >= start && new Date(l.timestamp) <= end);
     const prods = productionRecords.filter(pr => (selectedOutletId === 'all' || pr.outletId === selectedOutletId) && new Date(pr.timestamp) >= start && new Date(pr.timestamp) <= end);
     const burs = purchases.filter(p => (selectedOutletId === 'all' || p.outletId === selectedOutletId) && new Date(p.timestamp) >= start && new Date(p.timestamp) <= end);
     const trfs = stockTransfers.filter(t => (selectedOutletId === 'all' || t.fromOutletId === selectedOutletId || t.toOutletId === selectedOutletId) && new Date(t.timestamp) >= start && new Date(t.timestamp) <= end);
 
-    return { txs, exps, logs, prods, burs, trfs, start, end };
+    return { txs, exps, opexExps, logs, prods, burs, trfs, start, end };
   }, [transactions, expenses, dailyClosings, productionRecords, purchases, stockTransfers, selectedOutletId, timeFilter, selectedMonth, selectedYear, specificDate]);
+
+  const totalPurchaseHPP = useMemo(() => {
+    return filteredSet.burs.reduce((acc, p) => acc + (p.totalPrice ?? 0), 0);
+  }, [filteredSet.burs]);
+
+  const totalPureOPEX = useMemo(() => {
+    return filteredSet.opexExps.reduce((acc, e) => acc + (e.amount ?? 0), 0);
+  }, [filteredSet.opexExps]);
 
   const salesIntelligence = useMemo(() => {
     const closedTxs = filteredSet.txs.filter(t => t.status === OrderStatus.CLOSED);
@@ -115,33 +124,28 @@ export const Reports: React.FC = () => {
   }, [filteredSet, categories]);
 
   const expenseIntelligence = useMemo(() => {
-    const periodExps = filteredSet.exps;
+    const periodExps = filteredSet.opexExps;
     const typeStats: Record<string, { name: string, amount: number, count: number }> = {};
-    
-    let totalAuto = 0;
+
     let totalManual = 0;
 
     periodExps.forEach(e => {
-      const isAuto = e.id.startsWith('exp-auto-');
-      if (isAuto) totalAuto += (e.amount || 0);
-      else totalManual += (e.amount || 0);
+      totalManual += (e.amount || 0);
 
       const typeId = e.typeId || 'other';
-      let typeName = expenseTypes.find(t => t.id === typeId)?.name || 'Lain-lain';
-      if (typeId === 'purchase-auto') typeName = "BELANJA STOK";
-      
+      const typeName = expenseTypes.find(t => t.id === typeId)?.name || 'Lain-lain';
+
       if (!typeStats[typeId]) typeStats[typeId] = { name: typeName, amount: 0, count: 0 };
       typeStats[typeId].amount += (e.amount || 0);
       typeStats[typeId].count += 1;
     });
 
     return {
-      total: totalAuto + totalManual,
-      totalAuto,
-      totalManual,
+      totalOpex: totalManual,
+      totalPurchases: totalPurchaseHPP,
       typeData: Object.values(typeStats).sort((a,b) => b.amount - a.amount)
     };
-  }, [filteredSet, expenseTypes]);
+  }, [filteredSet.opexExps, expenseTypes, totalPurchaseHPP]);
 
   const teamPerformance = useMemo(() => {
     return staff
@@ -272,7 +276,7 @@ export const Reports: React.FC = () => {
                 {['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'].map((m, i) => <option key={i} value={i}>{m}</option>)}
               </select>
               <select className="p-2 bg-white border border-slate-200 rounded-xl text-[9px] font-black uppercase" value={selectedYear} onChange={e => setSelectedYear(parseInt(e.target.value))}>
-                {[2024, 2025].map(y => <option key={y} value={y}>{y}</option>)}
+                {Array.from(new Set([2024, 2025, 2026, new Date().getFullYear()])).sort().map(y => <option key={y} value={y}>{y}</option>)}
               </select>
             </div>
           )}
@@ -296,9 +300,9 @@ export const Reports: React.FC = () => {
                   <div className="bg-white p-8 md:p-10 rounded-[48px] border shadow-sm">
                      <h3 className="text-[11px] font-black text-slate-400 uppercase tracking-[0.3em] mb-8">Cost Structure</h3>
                      <div className="space-y-1">
-                        <FinanceRow label="Harga Pokok (HPP)" value={salesIntelligence.metrics.totalCOGS} isNegative />
-                        <FinanceRow label="Operational Expense (OPEX)" value={filteredSet.exps.reduce((a,b)=>a+(b.amount ?? 0), 0)} isNegative />
-                        <FinanceRow label="Total Pengeluaran" value={salesIntelligence.metrics.totalCOGS + filteredSet.exps.reduce((a,b)=>a+(b.amount ?? 0), 0)} isTotal isBold />
+                        <FinanceRow label="Harga Pokok (HPP)" value={totalPurchaseHPP} isNegative />
+                        <FinanceRow label="Operational Expense (OPEX)" value={totalPureOPEX} isNegative />
+                        <FinanceRow label="Total Pengeluaran" value={totalPurchaseHPP + totalPureOPEX} isTotal isBold />
                      </div>
                   </div>
                </div>
@@ -306,7 +310,7 @@ export const Reports: React.FC = () => {
                   <div className="absolute top-0 right-0 p-10 opacity-10 text-8xl">📊</div>
                   <p className="text-[10px] font-black uppercase tracking-[0.4em] text-orange-500 mb-2">Net Operating Profit</p>
                   <h3 className="text-5xl md:text-6xl font-black font-mono tracking-tighter">
-                    Rp {((salesIntelligence.metrics.netSales ?? 0) - (salesIntelligence.metrics.totalCOGS ?? 0) - (filteredSet.exps.reduce((a,b)=>a+(b.amount ?? 0), 0))).toLocaleString()}
+                    Rp {((salesIntelligence.metrics.netSales ?? 0) - totalPurchaseHPP - totalPureOPEX).toLocaleString()}
                   </h3>
                </div>
             </div>
@@ -384,19 +388,19 @@ export const Reports: React.FC = () => {
                    </div>
                    <div className="bg-white p-8 rounded-[40px] border shadow-sm col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div className="p-6 bg-slate-50 rounded-3xl border border-slate-100 flex flex-col justify-between">
-                         <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-1">Total Biaya Operasional</p>
-                         <h4 className="text-3xl font-black text-slate-900">Rp {expenseIntelligence.total.toLocaleString()}</h4>
+                         <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-1">Total Biaya Operasional (OPEX)</p>
+                         <h4 className="text-3xl font-black text-slate-900">Rp {expenseIntelligence.totalOpex.toLocaleString()}</h4>
                          <div className="mt-4 pt-4 border-t border-slate-200 flex justify-between text-[10px] font-bold">
-                            <span className="text-slate-400">Total Transaksi</span>
-                            <span className="text-slate-700">{filteredSet.exps.length} Records</span>
+                            <span className="text-slate-400">Total Transaksi OPEX</span>
+                            <span className="text-slate-700">{filteredSet.opexExps.length} Records</span>
                          </div>
                       </div>
                       <div className="p-6 bg-orange-50 rounded-3xl border border-orange-100 flex flex-col justify-between">
-                         <p className="text-[9px] font-black text-orange-400 uppercase tracking-widest mb-1">Total Belanja Stok (Auto)</p>
-                         <h4 className="text-3xl font-black text-orange-600">Rp {expenseIntelligence.totalAuto.toLocaleString()}</h4>
+                         <p className="text-[9px] font-black text-orange-400 uppercase tracking-widest mb-1">Total Belanja Bahan Baku (HPP)</p>
+                         <h4 className="text-3xl font-black text-orange-600">Rp {expenseIntelligence.totalPurchases.toLocaleString()}</h4>
                          <div className="mt-4 pt-4 border-t border-orange-200 flex justify-between text-[10px] font-bold">
-                            <span className="text-orange-400">Porsi Biaya</span>
-                            <span className="text-orange-700">{Math.round((expenseIntelligence.totalAuto / (expenseIntelligence.total || 1)) * 100)}%</span>
+                            <span className="text-orange-400">Nota Belanja</span>
+                            <span className="text-orange-700">{filteredSet.burs.length} Records</span>
                          </div>
                       </div>
                    </div>
@@ -404,8 +408,8 @@ export const Reports: React.FC = () => {
 
                 <div className="bg-white rounded-[40px] border shadow-sm overflow-hidden border-slate-200">
                    <div className="p-6 border-b border-slate-100 flex justify-between items-center">
-                      <h4 className="text-[11px] font-black uppercase tracking-[0.2em] text-slate-400">Detailed Expense Logs</h4>
-                      <span className="bg-slate-100 px-3 py-1 rounded-full text-[8px] font-black uppercase text-slate-500">{filteredSet.exps.length} Entries</span>
+                      <h4 className="text-[11px] font-black uppercase tracking-[0.2em] text-slate-400">Detailed Operational Expense Logs (OPEX)</h4>
+                      <span className="bg-slate-100 px-3 py-1 rounded-full text-[8px] font-black uppercase text-slate-500">{filteredSet.opexExps.length} Entries</span>
                    </div>
                    <div className="overflow-x-auto">
                       <table className="w-full text-left min-w-[800px]">
@@ -419,9 +423,8 @@ export const Reports: React.FC = () => {
                             </tr>
                          </thead>
                          <tbody className="divide-y divide-slate-100 text-[11px]">
-                            {[...filteredSet.exps].reverse().map(e => {
-                               const isAuto = e.id.startsWith('exp-auto-');
-                               const type = isAuto ? "BELANJA STOK" : (expenseTypes.find(t => t.id === e.typeId)?.name || 'Lain-lain');
+                            {[...filteredSet.opexExps].reverse().map(e => {
+                               const type = expenseTypes.find(t => t.id === e.typeId)?.name || 'Lain-lain';
                                return (
                                   <tr key={e.id} className="hover:bg-slate-50 transition-colors">
                                      <td className="py-4 px-8 font-bold text-slate-400">
@@ -429,23 +432,23 @@ export const Reports: React.FC = () => {
                                         <span className="block text-[8px] font-black uppercase text-slate-300 mt-0.5">{new Date(e.timestamp).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})}</span>
                                      </td>
                                      <td className="py-4 px-4">
-                                        <span className={`px-2 py-0.5 rounded text-[8px] font-black uppercase border ${isAuto ? 'bg-orange-50 border-orange-200 text-orange-600' : 'bg-indigo-50 border-indigo-200 text-indigo-600'}`}>
+                                        <span className="px-2 py-0.5 rounded text-[8px] font-black uppercase border bg-indigo-50 border-indigo-200 text-indigo-600">
                                            {type}
                                         </span>
                                      </td>
                                      <td className="py-4 px-4 font-black text-slate-800 uppercase">{e.staffName}</td>
                                      <td className="py-4 px-4 italic text-slate-400 max-w-xs truncate" title={e.notes}>{e.notes || '-'}</td>
-                                     <td className={`py-4 px-8 text-right font-black ${isAuto ? 'text-orange-600' : 'text-rose-600'}`}>Rp {(e.amount || 0).toLocaleString()}</td>
+                                     <td className="py-4 px-8 text-right font-black text-rose-600">Rp {(e.amount || 0).toLocaleString()}</td>
                                   </tr>
                                );
                             })}
                          </tbody>
                       </table>
                    </div>
-                   {filteredSet.exps.length === 0 && (
+                   {filteredSet.opexExps.length === 0 && (
                      <div className="py-20 text-center opacity-20 flex flex-col items-center">
                         <span className="text-4xl mb-4">💸</span>
-                        <p className="font-black uppercase text-xs">Tidak ada catatan pengeluaran</p>
+                        <p className="font-black uppercase text-xs">Tidak ada catatan pengeluaran operasional</p>
                      </div>
                    )}
                 </div>

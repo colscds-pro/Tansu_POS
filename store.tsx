@@ -1215,20 +1215,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const item = inventory.find(inv => inv.id === p.inventoryItemId); 
       if (!item) return; 
       const newQty = (item.quantity || 0) + p.quantity; 
+      const newCostPerUnit = p.quantity > 0 ? Number((p.unitPrice / p.quantity).toFixed(4)) : (item.costPerUnit || 0);
       const now = new Date();
-      const purchaseRecord: Purchase = { ...p, id: `pur-${Date.now()}`, outletId: selectedOutletId, staffId: currentUser.id, staffName: currentUser.name, timestamp: now, itemName: item.name, totalPrice: p.unitPrice, unitPrice: p.unitPrice / p.quantity };
-      const expenseRecord: Expense = { id: `exp-auto-${Date.now()}`, outletId: selectedOutletId, typeId: 'purchase-auto', amount: p.unitPrice, notes: `Purchase ${item.name} (${p.quantity} ${item.unit})`, staffId: currentUser.id, staffName: currentUser.name, timestamp: now };
+      const purchaseRecord: Purchase = { 
+        id: `pur-${Date.now()}`, 
+        outletId: selectedOutletId, 
+        inventoryItemId: p.inventoryItemId,
+        itemName: item.name, 
+        quantity: p.quantity,
+        unitPrice: newCostPerUnit,
+        totalPrice: p.unitPrice, 
+        staffId: currentUser.id, 
+        staffName: currentUser.name, 
+        timestamp: now,
+        ...(p.requestId ? { requestId: p.requestId } : {})
+      };
       
-      const nextInventory = inventory.map(inv => inv.id === item.id ? { ...inv, quantity: newQty } : inv);
+      const nextInventory = inventory.map(inv => 
+        inv.id === item.id ? { ...inv, quantity: newQty, costPerUnit: newCostPerUnit } : inv
+      );
       const nextPurchases = [purchaseRecord, ...(purchases || [])];
-      const nextExpenses = [expenseRecord, ...(expenses || [])];
       setInventory(nextInventory); saveToCache('inventory', nextInventory);
       setPurchases(nextPurchases); saveToCache('purchases', nextPurchases);
-      setExpenses(nextExpenses); saveToCache('expenses', nextExpenses);
 
       await executeOrQueue({ table: 'purchases', operation: 'insert', payload: { ...purchaseRecord, timestamp: now.toISOString() } });
-      await executeOrQueue({ table: 'expenses', operation: 'insert', payload: { ...expenseRecord, timestamp: now.toISOString() } });
-      await executeOrQueue({ table: 'inventory', operation: 'update', payload: { quantity: newQty }, matchColumn: 'id', matchValue: item.id });
+      await executeOrQueue({ table: 'inventory', operation: 'update', payload: { quantity: newQty, costPerUnit: newCostPerUnit }, matchColumn: 'id', matchValue: item.id });
     },
     processProduction: async (d) => { 
       if (!currentUser || isSaving) return; 
