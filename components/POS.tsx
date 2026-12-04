@@ -11,7 +11,7 @@ export const POS: React.FC<POSProps> = ({ setActiveTab }) => {
   const { 
     products = [], categories = [], cart = [], addToCart, 
     updateCartQuantity, checkout, customers = [], selectCustomer, selectedCustomerId,
-    membershipTiers = [], bulkDiscounts = [], selectedOutletId, loyaltyConfig, inventory = [], 
+    membershipTiers = [], bulkDiscounts = [], selectedOutletId, outlets = [], loyaltyConfig, inventory = [], 
     dailyClosings = [], currentUser, attendance = [], clockIn, isSaving, brandConfig
   } = useApp();
   
@@ -26,6 +26,7 @@ export const POS: React.FC<POSProps> = ({ setActiveTab }) => {
   
   const [showSuccessToast, setShowSuccessToast] = useState(false);
   const [showAttendanceToast, setShowAttendanceToast] = useState(false);
+  const [shortageProduct, setShortageProduct] = useState<Product | null>(null);
 
   const isClockedInToday = useMemo(() => {
     if (currentUser?.role === UserRole.OWNER || currentUser?.role === UserRole.MANAGER) return true;
@@ -74,6 +75,85 @@ export const POS: React.FC<POSProps> = ({ setActiveTab }) => {
       return (real?.quantity || 0) >= b.quantity;
     });
   };
+
+  interface ShortageItem {
+    key: string;
+    name: string;
+    requiredQty: number;
+    availableQty: number;
+    shortageQty: number;
+    unit: string;
+    isMissingInBranch: boolean;
+    subMenuName?: string;
+  }
+
+  const getShortageDetails = (p: Product, subMenuName?: string): ShortageItem[] => {
+    if (!p) return [];
+    if (p.isCombo && p.comboItems) {
+      const comboShortages: ShortageItem[] = [];
+      (p.comboItems || []).forEach((ci, idx) => {
+        const subP = products.find(sp => sp.id === ci.productId);
+        if (!subP) {
+          comboShortages.push({
+            key: `missing-sub-${ci.productId}-${idx}`,
+            name: `Menu Paket (${ci.productId})`,
+            requiredQty: ci.quantity || 1,
+            availableQty: 0,
+            shortageQty: ci.quantity || 1,
+            unit: 'porsi',
+            isMissingInBranch: true
+          });
+        } else if (!checkStock(subP)) {
+          comboShortages.push(...getShortageDetails(subP, subP.name));
+        }
+      });
+      return comboShortages;
+    }
+
+    const items: ShortageItem[] = [];
+    (p.bom || []).forEach((b, idx) => {
+      const template = inventory.find(inv => inv.id === b.inventoryItemId);
+      const real = template
+        ? inventory.find(inv => inv.outletId === selectedOutletId && inv.name === template.name)
+        : undefined;
+      const requiredQty = b.quantity ?? 0;
+      const availableQty = real ? (real.quantity ?? 0) : 0;
+      const isMissingInBranch = !template || !real;
+
+      if (isMissingInBranch || availableQty < requiredQty) {
+        items.push({
+          key: `${b.inventoryItemId}-${idx}-${subMenuName || ''}`,
+          name: template?.name || `Bahan Tidak Ditemukan (${b.inventoryItemId})`,
+          requiredQty,
+          availableQty,
+          shortageQty: Math.max(0, requiredQty - availableQty),
+          unit: real?.unit || template?.unit || 'unit',
+          isMissingInBranch,
+          subMenuName
+        });
+      }
+    });
+    return items;
+  };
+
+  const formatQty = (val: number) => Number((val || 0).toFixed(4)).toLocaleString('id-ID');
+
+  const shortageItems = useMemo(() => {
+    return shortageProduct ? getShortageDetails(shortageProduct) : [];
+  }, [shortageProduct, inventory, products, selectedOutletId]);
+
+  const activeOutlet = outlets.find(o => o.id === selectedOutletId);
+
+  const canAccessStockShortcut = Boolean(
+    currentUser &&
+    selectedOutletId !== 'all' &&
+    (
+      currentUser.permissions?.canManageInventory ||
+      currentUser.role === UserRole.CASHIER ||
+      currentUser.role === UserRole.OWNER ||
+      currentUser.role === UserRole.MANAGER
+    )
+  );
 
   const filteredProducts = products.filter(p => {
     const branchSetting = p.outletSettings?.[selectedOutletId];
@@ -218,15 +298,22 @@ export const POS: React.FC<POSProps> = ({ setActiveTab }) => {
               return (
                 <button 
                   key={product.id} 
-                  disabled={!inStock || isShiftClosed || isSaving}
-                  onClick={() => addToCart(product)} 
-                  className={`bg-white rounded-xl md:rounded-[28px] overflow-hidden border-2 flex flex-col text-left group transition-all active:scale-[0.96] h-full shadow-sm ${(!inStock || isShiftClosed) ? 'opacity-40 border-slate-200 grayscale' : 'border-white hover:border-indigo-500 hover:shadow-xl hover:-translate-y-1'}`}
+                  disabled={inStock ? (isShiftClosed || isSaving) : false}
+                  onClick={() => {
+                    if (!inStock) {
+                      setShortageProduct(product);
+                      return;
+                    }
+                    addToCart(product);
+                  }} 
+                  className={`bg-white rounded-xl md:rounded-[28px] overflow-hidden border-2 flex flex-col text-left group transition-all active:scale-[0.96] h-full shadow-sm ${!inStock ? 'opacity-50 border-slate-200 grayscale cursor-pointer hover:opacity-75 hover:border-rose-300' : isShiftClosed ? 'opacity-40 border-slate-200 grayscale' : 'border-white hover:border-indigo-500 hover:shadow-xl hover:-translate-y-1'}`}
                 >
                   <div className="aspect-square w-full overflow-hidden bg-slate-100 relative shrink-0">
                     <img src={product.image} alt={product.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700" />
                     {!inStock && (
-                      <div className="absolute inset-0 bg-slate-900/60 flex items-center justify-center p-1 text-white">
+                      <div className="absolute inset-0 bg-slate-900/60 flex flex-col items-center justify-center p-1 text-white">
                          <span className="text-[8px] md:text-[10px] font-black uppercase tracking-widest text-center">STOK HABIS</span>
+                         <span className="text-[6px] md:text-[8px] font-bold uppercase tracking-wider text-rose-200 mt-0.5 text-center">Ketuk untuk cek bahan</span>
                       </div>
                     )}
                     {product.isCombo && (
@@ -235,7 +322,7 @@ export const POS: React.FC<POSProps> = ({ setActiveTab }) => {
                   </div>
                   <div className="p-2 md:p-3 flex-1 flex flex-col justify-center">
                     <h5 className="font-extrabold text-slate-800 text-[8px] md:text-[11px] uppercase leading-tight line-clamp-2">{product.name}</h5>
-                    <p className={`text-[9px] md:text-[13px] font-black font-mono tracking-tighter mt-1 ${(!inStock || isShiftClosed) ? 'text-slate-300' : 'text-indigo-600'}`} style={(!inStock || isShiftClosed) ? {} : { color: brandConfig.primaryColor }}>
+                    <p className={`text-[9px] md:text-[13px] font-black font-mono tracking-tighter mt-1 ${(!inStock || isShiftClosed) ? 'text-slate-400' : 'text-indigo-600'}`} style={(!inStock || isShiftClosed) ? {} : { color: brandConfig.primaryColor }}>
                       Rp {(displayPrice).toLocaleString()}
                     </p>
                   </div>
@@ -414,6 +501,146 @@ export const POS: React.FC<POSProps> = ({ setActiveTab }) => {
                   <button onClick={() => { selectCustomer(null); setShowMemberModal(false); }} className="w-full py-3 text-red-500 bg-red-50 rounded-xl font-black text-[8px] uppercase tracking-widest mt-2">Batalkan Member</button>
                 )}
              </div>
+          </div>
+        </div>
+      )}
+
+      {shortageProduct && (
+        <div className="fixed inset-0 z-[220] bg-slate-900/90 backdrop-blur-md flex items-end md:items-center justify-center p-0 md:p-4">
+          <div className="bg-white rounded-t-[36px] md:rounded-[40px] w-full max-w-lg max-h-[90vh] flex flex-col shadow-2xl animate-in slide-in-from-bottom-10 overflow-hidden">
+            <div className="px-6 py-5 border-b border-slate-100 flex justify-between items-start gap-4 shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-11 h-11 rounded-2xl bg-rose-50 border border-rose-100 text-rose-600 flex items-center justify-center text-xl shrink-0">
+                  ⚠️
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[9px] font-black text-rose-600 uppercase tracking-widest">Stok Tidak Mencukupi</p>
+                  <h3 className="text-base md:text-lg font-black text-slate-900 uppercase tracking-tighter leading-tight">
+                    Detail Kekurangan Bahan Baku
+                  </h3>
+                </div>
+              </div>
+              <button
+                onClick={() => setShortageProduct(null)}
+                className="w-9 h-9 bg-slate-100 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-200 text-sm shrink-0"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-4 custom-scrollbar">
+              <div className="p-4 bg-slate-50 rounded-2xl border border-slate-100 flex items-center gap-3">
+                <img
+                  src={shortageProduct.image}
+                  alt={shortageProduct.name}
+                  className="w-12 h-12 rounded-xl object-cover bg-slate-200 shrink-0 grayscale"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-black text-slate-900 uppercase truncate">{shortageProduct.name}</p>
+                  <p className="text-[10px] font-bold text-slate-400 uppercase mt-0.5">
+                    Cabang Aktif: <span className="text-slate-700">{activeOutlet?.name || selectedOutletId}</span>
+                  </p>
+                </div>
+                <span className="px-2.5 py-1 bg-rose-100 text-rose-700 rounded-lg text-[8px] font-black uppercase tracking-wider shrink-0">
+                  STOK HABIS
+                </span>
+              </div>
+
+              <div className="space-y-2.5">
+                <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-1">
+                  Bahan Penyebab Stok Habis ({shortageItems.length})
+                </p>
+
+                {shortageItems.length === 0 ? (
+                  <div className="p-5 bg-slate-50 rounded-2xl border border-slate-100 text-center text-xs font-bold text-slate-500">
+                    Tidak ditemukan detail bahan yang kurang pada resep menu ini.
+                  </div>
+                ) : (
+                  shortageItems.map(item => (
+                    <div
+                      key={item.key}
+                      className="p-4 bg-white rounded-2xl border-2 border-rose-100 shadow-sm space-y-3"
+                    >
+                      <div className="flex justify-between items-start gap-2">
+                        <div className="min-w-0">
+                          <h4 className="text-xs font-black text-slate-900 uppercase leading-tight">
+                            {item.name}
+                          </h4>
+                          {item.subMenuName && (
+                            <p className="text-[9px] font-bold text-indigo-600 uppercase mt-0.5">
+                              Komponen Paket: {item.subMenuName}
+                            </p>
+                          )}
+                        </div>
+                        <span className="px-2 py-0.5 bg-rose-50 border border-rose-200 text-rose-600 rounded-md text-[8px] font-black uppercase shrink-0">
+                          Kurang {formatQty(item.shortageQty)} {item.unit}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 text-[10px]">
+                        <div className="bg-slate-50 p-2.5 rounded-xl">
+                          <p className="text-[8px] font-black text-slate-400 uppercase">Kebutuhan / Porsi</p>
+                          <p className="font-black text-slate-800 mt-0.5 font-mono">
+                            {formatQty(item.requiredQty)} {item.unit}
+                          </p>
+                        </div>
+
+                        <div className="bg-rose-50/70 p-2.5 rounded-xl border border-rose-100">
+                          <p className="text-[8px] font-black text-rose-400 uppercase">Sisa Stok Cabang</p>
+                          {item.isMissingInBranch ? (
+                            <p className="text-[9px] font-black text-rose-600 mt-0.5 leading-tight">
+                              Item belum tersedia di cabang ini
+                            </p>
+                          ) : (
+                            <p className="font-black text-rose-600 mt-0.5 font-mono">
+                              {formatQty(item.availableQty)} {item.unit}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="bg-rose-50 p-2.5 rounded-xl border border-rose-200">
+                          <p className="text-[8px] font-black text-rose-500 uppercase">Kekurangan</p>
+                          <p className="font-black text-rose-700 mt-0.5 font-mono">
+                            -{formatQty(item.shortageQty)} {item.unit}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            <div className="p-5 md:p-6 border-t border-slate-100 bg-slate-50/70 shrink-0 pb-safe space-y-2.5">
+              {canAccessStockShortcut && (
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <button
+                    onClick={() => {
+                      setShortageProduct(null);
+                      setActiveTab('purchases');
+                    }}
+                    className="flex-1 py-3.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl font-black text-[10px] uppercase tracking-wider shadow-lg active:scale-95 transition-all"
+                  >
+                    🚚 Input Belanja / Mutasi Stok
+                  </button>
+                  <button
+                    onClick={() => {
+                      setShortageProduct(null);
+                      setActiveTab('transfers');
+                    }}
+                    className="py-3.5 px-4 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-2xl font-black text-[10px] uppercase tracking-wider active:scale-95 transition-all"
+                  >
+                    ↔️ Mutasi Stok
+                  </button>
+                </div>
+              )}
+              <button
+                onClick={() => setShortageProduct(null)}
+                className="w-full py-3.5 bg-slate-900 hover:bg-slate-800 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest active:scale-95 transition-all"
+              >
+                Tutup
+              </button>
+            </div>
           </div>
         </div>
       )}
