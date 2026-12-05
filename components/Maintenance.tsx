@@ -1,6 +1,6 @@
 
 import React, { useState, useRef, useEffect } from 'react';
-import { useApp } from '../store';
+import { useApp, isOwnerOrAdminRole } from '../store';
 import { UserRole, BrandConfig } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -9,7 +9,7 @@ export const Maintenance: React.FC = () => {
     resetOutletData, resetGlobalData, 
     currentUser, outlets, brandConfig, updateBrandConfig,
     exportTableToCSV, resetAttendanceLogs, importCSVToTable,
-    cloudConfig, saveCloudConfig, isCloudConnected, cloudError, syncToCloud, pendingSyncCount, isSaving,
+    cloudConfig, saveCloudConfig, isCloudConnected, cloudError, syncToCloud, pendingSyncCount, failedSyncCount, syncQueue, isBackgroundSyncing, retrySyncItem, retryAllFailedSyncItems, dismissSyncItem, isSaving,
     cloneOutletSetup
   } = useApp();
   
@@ -54,7 +54,7 @@ export const Maintenance: React.FC = () => {
     }
   }, [toast]);
 
-  if (currentUser?.role !== UserRole.OWNER) {
+  if (!isOwnerOrAdminRole(currentUser?.role)) {
     return (
       <div className="flex flex-col items-center justify-center h-full p-8 text-center bg-white">
         <div className="w-20 h-20 bg-red-50 text-red-500 rounded-3xl flex items-center justify-center text-4xl mb-6 shadow-inner">🚫</div>
@@ -240,7 +240,8 @@ INSERT INTO brand_config (id, name, tagline, "primaryColor") VALUES ('global', '
                  <h3 className="text-xl font-black text-white uppercase tracking-tight">Cloud Instance Connection</h3>
                  <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest">
                    Status: {isCloudConnected ? <span className="text-emerald-400 font-black">CONNECTED ✓</span> : <span className="text-rose-400 font-black">DISCONNECTED / LOCAL ONLY</span>}
-                   {pendingSyncCount > 0 && <span className="ml-2 text-amber-400 font-black">• {pendingSyncCount} ANTREAN BELUM TERSINKRON</span>}
+                   {pendingSyncCount > 0 && <span className="ml-2 text-amber-400 font-black">• {pendingSyncCount} ANTREAN PENDING</span>}
+                   {failedSyncCount > 0 && <span className="ml-2 text-rose-400 font-black">• {failedSyncCount} ERROR VALIDASI</span>}
                  </p>
               </div>
            </div>
@@ -252,11 +253,94 @@ INSERT INTO brand_config (id, name, tagline, "primaryColor") VALUES ('global', '
                </div>
                <button
                  onClick={() => syncToCloud()}
-                 disabled={isSaving}
+                 disabled={isBackgroundSyncing}
                  className="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-[9px] font-black uppercase tracking-widest shrink-0 disabled:opacity-50"
                >
-                 {isSaving ? 'TESTING...' : 'TEST & SYNC ULANG'}
+                 {isBackgroundSyncing ? 'TESTING...' : 'TEST & SYNC ULANG'}
                </button>
+             </div>
+           )}
+
+           {(syncQueue || []).length > 0 && (
+             <div className="mb-8 p-5 bg-slate-800/80 border border-slate-700 rounded-3xl relative z-10 space-y-4">
+               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                 <div>
+                   <h4 className="text-xs font-black text-white uppercase tracking-widest">
+                     Antrean Sinkronisasi Lokal ({syncQueue.length} Item)
+                   </h4>
+                   <p className="text-[10px] font-bold text-slate-400 mt-0.5">
+                     Item gagal validasi (HTTP 400/409) tetap tersimpan lokal dan tidak memblokir transaksi lainnya.
+                   </p>
+                 </div>
+                 {failedSyncCount > 0 && (
+                   <button
+                     onClick={() => retryAllFailedSyncItems()}
+                     disabled={isBackgroundSyncing}
+                     className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-[9px] font-black uppercase tracking-widest shrink-0 disabled:opacity-50"
+                   >
+                     {isBackgroundSyncing ? 'MENGIRIM...' : `Coba Ulang ${failedSyncCount} Error`}
+                   </button>
+                 )}
+               </div>
+
+               <div className="space-y-2.5 max-h-64 overflow-y-auto custom-scrollbar pr-1">
+                 {syncQueue.map(item => (
+                   <div
+                     key={item.id}
+                     className={`p-4 rounded-2xl border flex flex-col md:flex-row md:items-center justify-between gap-3 ${
+                       item.status === 'failed'
+                         ? 'bg-rose-950/50 border-rose-500/40 text-rose-100'
+                         : 'bg-slate-900/70 border-slate-700 text-slate-200'
+                     }`}
+                   >
+                     <div className="min-w-0 space-y-1">
+                       <div className="flex items-center gap-2 flex-wrap">
+                         <span className={`px-2 py-0.5 rounded-md text-[8px] font-black uppercase ${
+                           item.status === 'failed'
+                             ? 'bg-rose-500 text-white'
+                             : item.status === 'syncing'
+                             ? 'bg-indigo-500 text-white'
+                             : 'bg-amber-500 text-slate-950'
+                         }`}>
+                           {item.status === 'failed' ? `GAGAL${item.httpStatus ? ` (${item.httpStatus})` : ''}` : item.status === 'syncing' ? 'MENGIRIM' : 'PENDING'}
+                         </span>
+                         <span className="text-[10px] font-black uppercase font-mono text-white">
+                           {item.table} • {item.operation}
+                         </span>
+                         <span className="text-[9px] text-slate-400 font-mono">
+                           {new Date(item.timestamp).toLocaleString('id-ID')}
+                         </span>
+                       </div>
+                       {item.errorMessage && (
+                         <p className="text-[10px] font-mono text-rose-300 break-all">
+                           {item.errorMessage}
+                         </p>
+                       )}
+                     </div>
+
+                     <div className="flex items-center gap-2 shrink-0">
+                       {item.status === 'failed' && (
+                         <>
+                           <button
+                             onClick={() => retrySyncItem(item.id)}
+                             disabled={isBackgroundSyncing}
+                             className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-[9px] font-black uppercase tracking-wider disabled:opacity-50"
+                           >
+                             Coba Ulang
+                           </button>
+                           <button
+                             onClick={() => dismissSyncItem(item.id)}
+                             title="Hapus item dari antrean (data lokal tetap tersimpan)"
+                             className="px-3 py-1.5 bg-white/10 hover:bg-rose-600 text-slate-200 hover:text-white rounded-xl text-[9px] font-black uppercase tracking-wider transition-colors"
+                           >
+                             Abaikan
+                           </button>
+                         </>
+                       )}
+                     </div>
+                   </div>
+                 ))}
+               </div>
              </div>
            )}
 

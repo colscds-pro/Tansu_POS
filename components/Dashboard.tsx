@@ -1,6 +1,6 @@
 
 import React, { useState, useRef, useMemo } from 'react';
-import { useApp } from '../store';
+import { useApp, isExecutiveRole } from '../store';
 import { Transaction, PaymentMethod, UserRole, OrderStatus } from '../types';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import html2canvas from 'html2canvas';
@@ -24,7 +24,7 @@ export const Dashboard: React.FC<{ setActiveTab?: (tab: string) => void }> = ({ 
   const [viewingTransaction, setViewingTransaction] = useState<Transaction | null>(null);
   const receiptRef = useRef<HTMLDivElement>(null);
 
-  const isExecutive = currentUser?.role === UserRole.OWNER || currentUser?.role === UserRole.MANAGER;
+  const isExecutive = isExecutiveRole(currentUser?.role);
   const isGlobalView = selectedOutletId === 'all' && isExecutive;
   
   const todayStr = new Date().toLocaleDateString('en-CA');
@@ -38,22 +38,12 @@ export const Dashboard: React.FC<{ setActiveTab?: (tab: string) => void }> = ({ 
      if (isExecutive) return true;
      if (!currentUser) return false;
 
-     const savedGuard = localStorage.getItem('mozzaboy_last_clockin');
-     if (savedGuard) {
-        try {
-           const guard = JSON.parse(savedGuard);
-           if (guard.date === todayStr && guard.staffId === currentUser.id && guard.outletId === selectedOutletId) {
-              return true;
-           }
-        } catch (e) {}
-     }
-
      return (attendance || []).some(a => {
         const recordDateStr = typeof a.date === 'string' ? a.date : new Date(a.date).toLocaleDateString('en-CA');
         const isMe = a.staffId === currentUser.id;
         const isToday = recordDateStr === todayStr;
         const isCorrectOutlet = a.outletId === selectedOutletId;
-        return isMe && isToday && isCorrectOutlet;
+        return isMe && isToday && isCorrectOutlet && !a.clockOut;
      });
   }, [attendance, currentUser, todayStr, isExecutive, selectedOutletId]);
 

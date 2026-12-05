@@ -1,12 +1,13 @@
 
 import React, { useState, useMemo } from 'react';
-import { useApp, getPermissionsByRole } from '../store';
+import { useApp, getPermissionsByRole, getTodayDateString, isExecutiveRole } from '../store';
 import { StaffMember, UserRole, LeaveRequest, Attendance, OrderStatus } from '../types';
 
 export const StaffManagement: React.FC = () => {
   const { 
     staff, addStaff, updateStaff, deleteStaff, currentUser, outlets, 
-    leaveRequests, updateLeaveStatus, attendance, transactions, selectedOutletId 
+    leaveRequests, updateLeaveStatus, attendance, transactions, selectedOutletId,
+    forceCloseShift, isSaving
   } = useApp();
   
   const [activeHRTab, setActiveHRTab] = useState<'employees' | 'leaves' | 'attendance' | 'performance'>('employees');
@@ -34,9 +35,13 @@ export const StaffManagement: React.FC = () => {
     setEditingStaff(null);
   };
 
+  const [forceCloseNotice, setForceCloseNotice] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [forceClosingId, setForceClosingId] = useState<string | null>(null);
+
   const days = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
   const months = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getTodayDateString();
+  const isExecutive = isExecutiveRole(currentUser?.role);
 
   // --- LEAVE LOGIC: FIXING VISIBILITY ---
   // PENDING leaves should be visible GLOBAL to managers so they don't miss any action
@@ -72,6 +77,28 @@ export const StaffManagement: React.FC = () => {
       return true;
     });
   }, [attendance, attendanceView, todayStr, selectedMonth, selectedYear, selectedOutletId, staff]);
+
+  const openShifts = useMemo(() => {
+    return [...(attendance || [])]
+      .filter(a => {
+        if (a.clockOut) return false;
+        if (selectedOutletId === 'all') return true;
+        return a.outletId === selectedOutletId;
+      })
+      .sort((a, b) => new Date(b.clockIn).getTime() - new Date(a.clockIn).getTime());
+  }, [attendance, selectedOutletId]);
+
+  const handleForceClose = async (attendanceId: string) => {
+    if (forceClosingId) return;
+    setForceClosingId(attendanceId);
+    setForceCloseNotice(null);
+    try {
+      const res = await forceCloseShift(attendanceId);
+      setForceCloseNotice({ type: res.success ? 'success' : 'error', message: res.message });
+    } finally {
+      setForceClosingId(null);
+    }
+  };
 
   const attendanceRecap = useMemo(() => {
     const map: Record<string, { present: number, late: number, hours: number, alpha: number, records: Attendance[] }> = {};
@@ -252,7 +279,7 @@ export const StaffManagement: React.FC = () => {
                        {months.map((m, i) => <option key={i} value={i}>{m}</option>)}
                     </select>
                     <select className="p-2.5 bg-white border border-slate-200 rounded-xl text-[9px] font-black uppercase outline-none shadow-sm" value={selectedYear} onChange={e => setSelectedYear(parseInt(e.target.value))}>
-                       {[2024, 2025].map(y => <option key={y} value={y}>{y}</option>)}
+                       {Array.from(new Set([2024, 2025, 2026, new Date().getFullYear()])).sort().map(y => <option key={y} value={y}>{y}</option>)}
                     </select>
                  </div>
               </div>
@@ -303,6 +330,64 @@ export const StaffManagement: React.FC = () => {
                </div>
             </div>
             
+            {isExecutive && (
+              <div className="bg-white p-6 rounded-[32px] border-2 border-slate-100 shadow-sm space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-black text-slate-800 uppercase tracking-tighter">Shift Aktif &amp; Menggantung (Belum Tutup Shift)</h4>
+                    <p className="text-[9px] font-bold text-slate-400 uppercase mt-0.5">Pemilik / Manager dapat menutup paksa shift kasir yang belum Clock-Out kapan saja</p>
+                  </div>
+                  <span className={`px-3 py-1 rounded-full text-[9px] font-black uppercase w-fit ${openShifts.length > 0 ? 'bg-rose-50 text-rose-600 border border-rose-200' : 'bg-emerald-50 text-emerald-600'}`}>
+                    {openShifts.length} Shift Terbuka
+                  </span>
+                </div>
+
+                {forceCloseNotice && (
+                  <div className={`p-3.5 rounded-2xl text-[11px] font-bold border ${forceCloseNotice.type === 'success' ? 'bg-emerald-50 border-emerald-200 text-emerald-700' : 'bg-rose-50 border-rose-200 text-rose-700'}`}>
+                    {forceCloseNotice.message}
+                  </div>
+                )}
+
+                {openShifts.length === 0 ? (
+                  <p className="text-center py-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">
+                    Tidak ada shift aktif atau menggantung saat ini ✓
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {openShifts.map(shift => {
+                      const shiftClockInDate = new Date(shift.clockIn).toLocaleDateString('en-CA');
+                      const isHanging = shiftClockInDate !== todayStr;
+                      const outletName = outlets.find(o => o.id === shift.outletId)?.name || shift.outletId;
+                      const staffRole = staff.find(s => s.id === shift.staffId)?.role || '';
+                      return (
+                        <div key={shift.id} className={`p-4 rounded-2xl border-2 flex items-center justify-between gap-3 ${isHanging ? 'bg-rose-50/70 border-rose-200' : 'bg-slate-50 border-slate-100'}`}>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <p className="text-xs font-black text-slate-900 uppercase truncate">{shift.staffName}</p>
+                              {staffRole && <span className="text-[8px] font-black text-slate-500 uppercase">({staffRole})</span>}
+                              <span className={`px-2 py-0.5 rounded-full text-[7px] font-black uppercase ${isHanging ? 'bg-rose-600 text-white' : 'bg-emerald-100 text-emerald-700'}`}>
+                                {isHanging ? 'Menggantung' : 'Aktif'}
+                              </span>
+                            </div>
+                            <p className="text-[9px] font-bold text-slate-500 mt-1">
+                              {outletName} • {new Date(shift.clockIn).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })} • {new Date(shift.clockIn).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} WIB
+                            </p>
+                          </div>
+                          <button
+                            disabled={isSaving || forceClosingId === shift.id}
+                            onClick={() => handleForceClose(shift.id)}
+                            className="px-4 py-2.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white rounded-xl font-black text-[9px] uppercase tracking-wider shadow-sm active:scale-95 transition-all shrink-0"
+                          >
+                            {forceClosingId === shift.id ? 'PROSES...' : 'Force Close Shift'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="bg-white rounded-[40px] border-2 border-slate-100 shadow-sm overflow-hidden">
                <table className="w-full text-left">
                   <thead className="bg-slate-50 text-[9px] font-black uppercase text-slate-400 tracking-widest">
@@ -341,6 +426,44 @@ export const StaffManagement: React.FC = () => {
                      })}
                   </tbody>
                </table>
+            </div>
+
+            <div className="bg-white rounded-[32px] border border-slate-100 shadow-sm overflow-hidden">
+               <div className="px-6 py-4 border-b border-slate-100 flex justify-between items-center">
+                  <h4 className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Log Shift &amp; Catatan Audit Absensi</h4>
+                  <span className="text-[9px] font-black text-slate-400 uppercase">{filteredAttendance.length} Catatan</span>
+               </div>
+               <div className="divide-y divide-slate-100 max-h-96 overflow-y-auto custom-scrollbar">
+                  {[...filteredAttendance].sort((a, b) => new Date(b.clockIn).getTime() - new Date(a.clockIn).getTime()).slice(0, 30).map(a => {
+                     const outletName = outlets.find(o => o.id === a.outletId)?.name || a.outletId;
+                     return (
+                        <div key={a.id} className="px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]">
+                           <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                 <span className="font-black text-slate-800 uppercase">{a.staffName}</span>
+                                 <span className={`px-2 py-0.5 rounded-full text-[8px] font-black uppercase ${!a.clockOut ? 'bg-amber-50 text-amber-700' : 'bg-slate-100 text-slate-600'}`}>
+                                    {!a.clockOut ? 'BELUM TUTUP' : 'SELESAI'}
+                                 </span>
+                              </div>
+                              <p className="text-[9px] font-bold text-slate-400 mt-0.5">
+                                 {outletName} • In: {new Date(a.clockIn).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                                 {a.clockOut ? ` • Out: ${new Date(a.clockOut).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}` : ''}
+                              </p>
+                              {a.notes && <p className="text-[9px] font-bold text-indigo-600 italic mt-1">{a.notes}</p>}
+                           </div>
+                           {isExecutive && !a.clockOut && (
+                              <button
+                                 disabled={isSaving || forceClosingId === a.id}
+                                 onClick={() => handleForceClose(a.id)}
+                                 className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-black text-[8px] uppercase tracking-wider shrink-0 self-start sm:self-center"
+                              >
+                                 Force Close Shift
+                              </button>
+                           )}
+                        </div>
+                     );
+                  })}
+               </div>
             </div>
          </div>
       )}

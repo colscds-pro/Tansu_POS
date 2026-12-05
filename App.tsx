@@ -1,6 +1,6 @@
 
 import React, { useState, Suspense } from 'react';
-import { AppProvider, useApp } from './store';
+import { AppProvider, useApp, isExecutiveRole, findUnclosedPreviousShift } from './store';
 import { Layout } from './components/Layout';
 import { Dashboard } from './components/Dashboard';
 import { POS } from './components/POS';
@@ -22,10 +22,12 @@ import { LoyaltyManagement } from './components/LoyaltyManagement';
 import { Attendance } from './components/Attendance';
 import { MenuEngineering } from './components/MenuEngineering';
 import { Maintenance } from './components/Maintenance';
+import { UnclosedShiftModal } from './components/UnclosedShiftModal';
 
 const MainApp: React.FC = () => {
-  const { isAuthenticated, isInitialLoading, brandConfig } = useApp();
+  const { isAuthenticated, isInitialLoading, brandConfig, currentUser, attendance } = useApp();
   const [activeTab, setActiveTab] = useState('dashboard');
+  const [approvalToast, setApprovalToast] = useState<string | null>(null);
 
   if (isInitialLoading) {
     return (
@@ -39,6 +41,11 @@ const MainApp: React.FC = () => {
   if (!isAuthenticated) {
     return <Login />;
   }
+
+  const unclosedPreviousShift =
+    currentUser && !isExecutiveRole(currentUser.role)
+      ? findUnclosedPreviousShift(currentUser.id, attendance || [])
+      : undefined;
 
   const renderContent = () => {
     switch (activeTab) {
@@ -68,9 +75,30 @@ const MainApp: React.FC = () => {
   return (
     <Layout activeTab={activeTab} setActiveTab={setActiveTab}>
       <div className="h-full relative">
+        {approvalToast && (
+          <div className="fixed top-20 left-1/2 -translate-x-1/2 z-[950] w-full max-w-md px-4 animate-in slide-in-from-top-5">
+            <div className="bg-emerald-600 text-white px-6 py-4 rounded-3xl shadow-2xl border-2 border-emerald-400 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="text-xl">✅</span>
+                <p className="text-[11px] font-black uppercase leading-snug">{approvalToast}</p>
+              </div>
+              <button onClick={() => setApprovalToast(null)} className="text-xs font-black opacity-75 hover:opacity-100">✕</button>
+            </div>
+          </div>
+        )}
         <Suspense fallback={<div className="p-10 text-center animate-pulse">Memuat...</div>}>
           {renderContent()}
         </Suspense>
+        {unclosedPreviousShift && (
+          <UnclosedShiftModal
+            hangingShift={unclosedPreviousShift}
+            onApproved={(msg) => {
+              setApprovalToast(msg);
+              setActiveTab('attendance');
+              setTimeout(() => setApprovalToast(null), 5000);
+            }}
+          />
+        )}
       </div>
     </Layout>
   );

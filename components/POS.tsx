@@ -1,6 +1,6 @@
 
-import React, { useState, useMemo, useEffect } from 'react';
-import { useApp } from '../store';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { useApp, isExecutiveRole, findUnclosedPreviousShift } from '../store';
 import { Product, PaymentMethod, Customer, UserRole } from '../types';
 
 interface POSProps {
@@ -27,38 +27,113 @@ export const POS: React.FC<POSProps> = ({ setActiveTab }) => {
   const [showSuccessToast, setShowSuccessToast] = useState(false);
   const [showAttendanceToast, setShowAttendanceToast] = useState(false);
   const [shortageProduct, setShortageProduct] = useState<Product | null>(null);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const lastAlertPhaseRef = useRef<string | null>(null);
+
+  const isExecutive = isExecutiveRole(currentUser?.role);
+
+  useEffect(() => {
+    const id = setInterval(() => setNowTick(Date.now()), 15000);
+    return () => clearInterval(id);
+  }, []);
+
+  const activeShiftToday = useMemo(() => {
+    if (!currentUser || isExecutive) return undefined;
+    const todayStr = new Date().toLocaleDateString('en-CA');
+    return [...(attendance || [])]
+      .filter(a => {
+        if (a.staffId !== currentUser.id || a.clockOut) return false;
+        const clockInDate = new Date(a.clockIn).toLocaleDateString('en-CA');
+        const recordDateStr = typeof a.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(a.date) ? a.date : clockInDate;
+        return clockInDate === todayStr && recordDateStr === todayStr && a.outletId === selectedOutletId;
+      })
+      .sort((a, b) => new Date(b.clockIn).getTime() - new Date(a.clockIn).getTime())[0];
+  }, [attendance, currentUser, isExecutive, selectedOutletId]);
+
+  const unclosedPreviousShift = useMemo(() => {
+    if (!currentUser || isExecutive) return undefined;
+    return findUnclosedPreviousShift(currentUser.id, attendance || []);
+  }, [attendance, currentUser, isExecutive]);
 
   const isClockedInToday = useMemo(() => {
-    if (currentUser?.role === UserRole.OWNER || currentUser?.role === UserRole.MANAGER) return true;
+    if (isExecutive) return true;
     if (!currentUser) return false;
-
-    const todayStr = new Date().toLocaleDateString('en-CA');
-
-    const savedGuard = localStorage.getItem('mozzaboy_last_clockin');
-    if (savedGuard) {
-       try {
-          const guard = JSON.parse(savedGuard);
-          if (guard.date === todayStr && guard.staffId === currentUser.id && guard.outletId === selectedOutletId) {
-             return true;
-          }
-       } catch (e) {}
-    }
-    
-    return (attendance || []).some(a => {
-       const recordDateStr = typeof a.date === 'string' ? a.date : new Date(a.date).toLocaleDateString('en-CA');
-       return a.staffId === currentUser.id && recordDateStr === todayStr && a.outletId === selectedOutletId;
-    });
-  }, [attendance, currentUser, selectedOutletId]);
+    return Boolean(activeShiftToday);
+  }, [isExecutive, currentUser, activeShiftToday]);
 
   const isShiftClosed = useMemo(() => {
     if (!currentUser) return false;
-    if (currentUser.role === UserRole.OWNER || currentUser.role === UserRole.MANAGER) return false;
+    if (isExecutive) return false;
     const todayStr = new Date().toLocaleDateString('en-CA');
     return (dailyClosings || []).some(c => {
       const closingDate = typeof c.timestamp === 'string' ? new Date(c.timestamp).toLocaleDateString('en-CA') : c.timestamp.toLocaleDateString('en-CA');
       return c.outletId === selectedOutletId && c.staffId === currentUser.id && closingDate === todayStr;
     });
-  }, [dailyClosings, selectedOutletId, currentUser]);
+  }, [dailyClosings, selectedOutletId, currentUser, isExecutive]);
+
+  const shiftEndStr = currentUser?.shiftEndTime || (currentUser as any)?.shiftEnd || '';
+  const shiftEndReminder = useMemo(() => {
+    if (!currentUser || isExecutive || isShiftClosed || !activeShiftToday) return null;
+    if (!shiftEndStr || !/^\d{1,2}:\d{2}$/.test(shiftEndStr)) return null;
+
+    const [endH, endM] = shiftEndStr.split(':').map(Number);
+    const clockInDate = new Date(activeShiftToday.clockIn);
+    const shiftEndDate = new Date(clockInDate);
+    shiftEndDate.setHours(endH, endM, 0, 0);
+
+    const startStr = currentUser.shiftStartTime || '';
+    if (/^\d{1,2}:\d{2}$/.test(startStr)) {
+      const [startH, startM] = startStr.split(':').map(Number);
+      if (endH * 60 + endM < startH * 60 + startM) {
+        shiftEndDate.setDate(shiftEndDate.getDate() + 1);
+      }
+    }
+
+    const diffMs = shiftEndDate.getTime() - nowTick;
+    const diffMins = Math.ceil(diffMs / 60000);
+
+    if (diffMins <= 0) {
+      return { phase: 'overdue' as const, shiftEndLabel: shiftEndStr, minutesLeft: diffMins };
+    }
+    if (diffMins <= 10) {
+      return { phase: '10min' as const, shiftEndLabel: shiftEndStr, minutesLeft: diffMins };
+    }
+    if (diffMins <= 30) {
+      return { phase: '30min' as const, shiftEndLabel: shiftEndStr, minutesLeft: diffMins };
+    }
+    return null;
+  }, [currentUser, isExecutive, isShiftClosed, activeShiftToday, shiftEndStr, nowTick]);
+
+  useEffect(() => {
+    if (!shiftEndReminder) {
+      lastAlertPhaseRef.current = null;
+      return;
+    }
+    if (lastAlertPhaseRef.current !== shiftEndReminder.phase) {
+      lastAlertPhaseRef.current = shiftEndReminder.phase;
+      try {
+        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+        if (AudioCtx) {
+          const ctx = new AudioCtx();
+          const playTone = (freq: number, offset: number, dur: number) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(freq, ctx.currentTime + offset);
+            gain.gain.setValueAtTime(0.08, ctx.currentTime + offset);
+            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + offset + dur);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(ctx.currentTime + offset);
+            osc.stop(ctx.currentTime + offset + dur);
+          };
+          playTone(660, 0, 0.18);
+          playTone(880, 0.2, 0.25);
+          setTimeout(() => ctx.close().catch(() => {}), 800);
+        }
+      } catch (e) {}
+    }
+  }, [shiftEndReminder?.phase]);
 
   const checkStock = (p: Product): boolean => {
     if (!p) return false;
@@ -182,6 +257,7 @@ export const POS: React.FC<POSProps> = ({ setActiveTab }) => {
 
   const handleCheckout = async (method: PaymentMethod) => {
     if (isShiftClosed) return alert("Akses Ditolak. Anda sudah melakukan tutup shift hari ini.");
+    if (unclosedPreviousShift) return alert("Shift Sebelumnya Belum Ditutup — Membutuhkan Approval Pemilik / Manager.");
     if (isSaving) return;
 
     if (!isClockedInToday) {
@@ -195,8 +271,8 @@ export const POS: React.FC<POSProps> = ({ setActiveTab }) => {
       setRedeemPoints(0);
       setMobileView('menu');
       setShowSuccessToast(true);
-    } catch (err) {
-      alert("Terjadi kesalahan saat memproses pembayaran.");
+    } catch (err: any) {
+      alert(err?.message || "Terjadi kesalahan saat memproses pembayaran.");
     }
   };
 
@@ -223,7 +299,7 @@ export const POS: React.FC<POSProps> = ({ setActiveTab }) => {
               <span className="text-xl">✅</span>
               <div>
                  <p className="text-[10px] font-black uppercase tracking-widest">Transaksi Berhasil</p>
-                 <p className="text-[8px] font-bold text-slate-400 uppercase">Data telah tersinkron ke cloud.</p>
+                 <p className="text-[8px] font-bold text-slate-400 uppercase">Tersimpan lokal instan • Sinkron cloud di latar belakang.</p>
               </div>
            </div>
         </div>
@@ -242,6 +318,39 @@ export const POS: React.FC<POSProps> = ({ setActiveTab }) => {
       )}
 
       <div className={`flex-1 flex flex-col min-w-0 h-full ${mobileView === 'cart' ? 'hidden md:flex' : 'flex'}`}>
+        {shiftEndReminder && (
+          <div className={`px-4 py-3 border-b-2 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 shrink-0 z-30 ${
+            shiftEndReminder.phase === '30min'
+              ? 'bg-amber-50 border-amber-300 text-amber-900'
+              : 'bg-rose-600 border-rose-700 text-white animate-pulse'
+          }`}>
+            <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+              <span className="text-lg shrink-0">⏰</span>
+              <div className="min-w-0">
+                <p className="text-[11px] font-black leading-snug">
+                  Perhatian: Jadwal shift Anda akan segera berakhir pada {shiftEndReminder.shiftEndLabel}. Jangan lupa lakukan Tutup Shift &amp; Setor Kas sebelum pulang!
+                </p>
+                <p className={`text-[9px] font-bold uppercase tracking-wider mt-0.5 ${
+                  shiftEndReminder.phase === '30min' ? 'text-amber-700' : 'text-rose-100'
+                }`}>
+                  {shiftEndReminder.phase === 'overdue'
+                    ? `Sudah melewati jam selesai shift (${Math.abs(shiftEndReminder.minutesLeft)} menit lalu)`
+                    : `Sisa waktu shift: ±${shiftEndReminder.minutesLeft} menit`}
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => setActiveTab('closing')}
+              className={`px-3.5 py-2 rounded-xl font-black text-[9px] uppercase tracking-wider shrink-0 transition-all active:scale-95 ${
+                shiftEndReminder.phase === '30min'
+                  ? 'bg-amber-600 text-white hover:bg-amber-700 shadow-sm'
+                  : 'bg-white text-rose-600 hover:bg-rose-50 shadow-md'
+              }`}
+            >
+              Tutup Shift Sekarang ➔
+            </button>
+          </div>
+        )}
         <div className="px-4 py-3 md:px-6 md:py-4 bg-white border-b border-slate-100 shrink-0 z-20 space-y-4">
           <div className="flex gap-2 items-center">
             <div className="relative flex-1">

@@ -1,7 +1,8 @@
 
 import React, { useState, useMemo, useRef, useEffect } from 'react';
-import { useApp, getTodayDateString } from '../store';
+import { useApp, getTodayDateString, isExecutiveRole, findUnclosedPreviousShift } from '../store';
 import { StaffMember, UserRole, OrderStatus, LeaveRequest } from '../types';
+import { UnclosedShiftModal } from './UnclosedShiftModal';
 
 interface AttendanceProps {
   setActiveTab?: (tab: string) => void;
@@ -9,13 +10,15 @@ interface AttendanceProps {
 
 export const Attendance: React.FC<AttendanceProps> = ({ setActiveTab }) => {
   const { 
-    currentUser, clockIn, clockOut, attendance, leaveRequests, 
-    submitLeave, transactions, updateStaff, outlets
+    currentUser, clockIn, clockOut, forceCloseShift, attendance, leaveRequests, 
+    submitLeave, transactions, updateStaff, outlets, selectedOutletId, isSaving
   } = useApp();
   
   const [activeSubTab, setActiveSubTab] = useState<'clock' | 'performance' | 'leave' | 'profile'>('clock');
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [isProcessingAbsen, setIsProcessingAbsen] = useState(false);
+  const [showUnclosedModal, setShowUnclosedModal] = useState(false);
+  const [forceClosingId, setForceClosingId] = useState<string | null>(null);
   
   // Isolated States to prevent cross-contamination
   const [profileForm, setProfileForm] = useState<Partial<StaffMember>>({});
@@ -65,6 +68,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ setActiveTab }) => {
   };
 
   const todayStr = getTodayDateString();
+  const isExecutive = isExecutiveRole(currentUser.role);
 
   const myAttendanceRecords = useMemo(() => {
     return [...(attendance || [])]
@@ -76,6 +80,18 @@ export const Attendance: React.FC<AttendanceProps> = ({ setActiveTab }) => {
     myAttendanceRecords.find(a => !a.clockOut),
     [myAttendanceRecords]
   );
+
+  const unclosedPreviousShift = useMemo(() => {
+    if (isExecutive) return undefined;
+    return findUnclosedPreviousShift(currentUser.id, attendance || []);
+  }, [attendance, currentUser.id, isExecutive]);
+
+  const openShiftsAllStaff = useMemo(() => {
+    if (!isExecutive) return [];
+    return [...(attendance || [])]
+      .filter(a => !a.clockOut && (selectedOutletId === 'all' || a.outletId === selectedOutletId))
+      .sort((a, b) => new Date(b.clockIn).getTime() - new Date(a.clockIn).getTime());
+  }, [attendance, isExecutive, selectedOutletId]);
 
   const hasFinishedToday = useMemo(() => {
     return myAttendanceRecords.some(a => {
@@ -105,12 +121,18 @@ export const Attendance: React.FC<AttendanceProps> = ({ setActiveTab }) => {
   // --- HANDLERS ---
   const handleClockIn = async () => {
     if (isProcessingAbsen) return;
+    if (unclosedPreviousShift) {
+      setShowUnclosedModal(true);
+      return;
+    }
     setIsProcessingAbsen(true);
     try {
        const res = await clockIn();
        if (res.success) {
          setToast({ message: "Absen Berhasil! Kembali ke Dashboard...", type: 'success' });
          if (setActiveTab) setActiveTab('dashboard');
+       } else if (res.code === 'UNCLOSED_PREVIOUS_SHIFT') {
+         setShowUnclosedModal(true);
        } else {
          setToast({ message: res.message || "Gagal Absen.", type: 'error' });
        }
@@ -118,6 +140,17 @@ export const Attendance: React.FC<AttendanceProps> = ({ setActiveTab }) => {
        setToast({ message: "Gagal memproses absensi.", type: 'error' });
     } finally {
        setIsProcessingAbsen(false);
+    }
+  };
+
+  const handleForceCloseShift = async (attendanceId: string) => {
+    if (forceClosingId) return;
+    setForceClosingId(attendanceId);
+    try {
+      const res = await forceCloseShift(attendanceId);
+      setToast({ message: res.message, type: res.success ? 'success' : 'error' });
+    } finally {
+      setForceClosingId(null);
     }
   };
 
@@ -217,7 +250,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ setActiveTab }) => {
                    <span className="text-[11px] font-black text-white uppercase tracking-widest">{currentUser.shiftStartTime} - {currentUser.shiftEndTime}</span>
                 </div>
 
-                {hasFinishedToday ? (
+                {hasFinishedToday && !myActiveAttendance ? (
                    <div className="animate-in zoom-in duration-500 py-4">
                       <div className="w-20 h-20 bg-emerald-500/20 rounded-[32px] flex items-center justify-center mx-auto mb-6 border border-emerald-400/20 shadow-inner"><span className="text-4xl">✅</span></div>
                       <h4 className="text-2xl font-black text-white uppercase tracking-tighter mb-2">Tugas Selesai</h4>
@@ -225,7 +258,23 @@ export const Attendance: React.FC<AttendanceProps> = ({ setActiveTab }) => {
                    </div>
                 ) : (
                   <>
-                    {!myActiveAttendance ? (
+                    {unclosedPreviousShift ? (
+                      <div className="py-4 space-y-4">
+                        <div className="w-16 h-16 bg-rose-500/20 rounded-full flex items-center justify-center mx-auto border border-rose-400/30">
+                          <span className="text-2xl">🔒</span>
+                        </div>
+                        <h4 className="text-lg font-black text-rose-300 uppercase tracking-tight">Shift Sebelumnya Belum Ditutup</h4>
+                        <p className="text-[10px] font-bold text-slate-300 uppercase tracking-wider max-w-md mx-auto">
+                          Membutuhkan Approval Pemilik / Manager sebelum dapat melakukan Clock-In hari ini.
+                        </p>
+                        <button
+                          onClick={() => setShowUnclosedModal(true)}
+                          className="w-full max-w-sm mx-auto py-5 px-8 bg-rose-600 hover:bg-rose-500 text-white rounded-[28px] font-black text-[10px] uppercase tracking-[0.2em] shadow-xl active:scale-95"
+                        >
+                          VERIFIKASI APPROVAL PEMILIK / MANAGER 🔑
+                        </button>
+                      </div>
+                    ) : !myActiveAttendance ? (
                       <button 
                         disabled={isProcessingAbsen}
                         onClick={handleClockIn} 
@@ -247,6 +296,55 @@ export const Attendance: React.FC<AttendanceProps> = ({ setActiveTab }) => {
                 )}
              </div>
 
+             {isExecutive && (
+               <div className="space-y-4">
+                  <div className="flex items-center justify-between px-4">
+                    <div>
+                      <p className="text-[10px] font-black text-slate-800 uppercase tracking-[0.2em]">Monitor Shift Aktif &amp; Menggantung</p>
+                      <p className="text-[9px] font-bold text-slate-400 uppercase mt-0.5">Tutup paksa shift kasir yang belum Clock-Out kapan saja</p>
+                    </div>
+                    <span className="px-3 py-1 bg-indigo-50 text-indigo-600 rounded-full text-[9px] font-black uppercase">
+                      {openShiftsAllStaff.length} Aktif
+                    </span>
+                  </div>
+                  <div className="bg-white border border-slate-200 rounded-[32px] p-5 shadow-sm space-y-3">
+                    {openShiftsAllStaff.length === 0 ? (
+                      <p className="text-center py-6 text-[10px] font-black text-slate-400 uppercase tracking-widest">
+                        Semua shift telah ditutup dengan rapi ✓
+                      </p>
+                    ) : (
+                      openShiftsAllStaff.map(shift => {
+                        const cDate = new Date(shift.clockIn).toLocaleDateString('en-CA');
+                        const isHanging = cDate !== todayStr;
+                        const outletName = outlets.find(o => o.id === shift.outletId)?.name || shift.outletId;
+                        return (
+                          <div key={shift.id} className={`p-4 rounded-2xl border-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${isHanging ? 'bg-rose-50/70 border-rose-200' : 'bg-slate-50 border-slate-100'}`}>
+                            <div>
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <p className="text-xs font-black text-slate-900 uppercase">{shift.staffName}</p>
+                                <span className={`px-2 py-0.5 rounded-full text-[8px] font-black uppercase ${isHanging ? 'bg-rose-600 text-white' : 'bg-emerald-100 text-emerald-700'}`}>
+                                  {isHanging ? 'Menggantung (Hari Sebelumnya)' : 'Shift Aktif'}
+                                </span>
+                              </div>
+                              <p className="text-[10px] font-bold text-slate-500 mt-1">
+                                {outletName} • Masuk {new Date(shift.clockIn).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' })} ({formatTime(shift.clockIn)} WIB)
+                              </p>
+                            </div>
+                            <button
+                              disabled={isSaving || forceClosingId === shift.id}
+                              onClick={() => handleForceCloseShift(shift.id)}
+                              className="px-4 py-2.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white rounded-xl font-black text-[9px] uppercase tracking-wider shadow-sm active:scale-95 transition-all shrink-0"
+                            >
+                              {forceClosingId === shift.id ? 'MENUTUP...' : 'Force Close Shift 🔒'}
+                            </button>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+               </div>
+             )}
+
              <div className="space-y-4">
                 <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] px-4">Riwayat Kehadiran Terakhir</p>
                 <div className="bg-white border border-slate-200 rounded-[32px] overflow-hidden shadow-sm">
@@ -267,6 +365,7 @@ export const Attendance: React.FC<AttendanceProps> = ({ setActiveTab }) => {
                                   <td className="px-8 py-4">
                                      <p className="text-[11px] font-black text-slate-800 uppercase">{new Date(dStr).toLocaleDateString('id-ID', {weekday:'short', day:'numeric', month:'short'})}</p>
                                      <span className={`text-[8px] font-black px-2 py-0.5 rounded-full mt-1.5 inline-block ${a.status === 'LATE' ? 'bg-red-50 text-red-500' : 'bg-green-50 text-green-600'}`}>{a.status}</span>
+                                     {a.notes && <p className="text-[9px] font-bold text-slate-400 italic mt-1">{a.notes}</p>}
                                   </td>
                                   <td className="px-4 py-4 text-[11px] font-mono font-bold text-slate-700">{formatTime(a.clockIn)}</td>
                                   <td className="px-4 py-4 text-[11px] font-mono font-bold text-slate-400">{formatTime(a.clockOut)}</td>
@@ -468,6 +567,18 @@ export const Attendance: React.FC<AttendanceProps> = ({ setActiveTab }) => {
            </div>
         )}
       </div>
+
+      {showUnclosedModal && unclosedPreviousShift && (
+        <UnclosedShiftModal
+          hangingShift={unclosedPreviousShift}
+          allowDismiss={true}
+          onDismiss={() => setShowUnclosedModal(false)}
+          onApproved={(msg) => {
+            setShowUnclosedModal(false);
+            setToast({ message: msg, type: 'success' });
+          }}
+        />
+      )}
     </div>
   );
 };

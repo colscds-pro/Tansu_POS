@@ -1,6 +1,6 @@
 
 import React, { useState, useMemo, useRef } from 'react';
-import { useApp } from '../store';
+import { useApp, isExecutiveRole } from '../store';
 import { OrderStatus, PaymentMethod, UserRole, InventoryItemType } from '../types';
 import html2canvas from 'html2canvas';
 
@@ -124,7 +124,7 @@ export const ClosingManagement: React.FC = () => {
   };
 
   const isEarly = useMemo(() => {
-    if (currentUser?.role === UserRole.OWNER || currentUser?.role === UserRole.MANAGER) return false;
+    if (isExecutiveRole(currentUser?.role)) return false;
     const now = new Date();
     const [eh, em] = (currentUser?.shiftEndTime || '18:00').split(':').map(Number);
     const endToday = new Date(); endToday.setHours(eh, em, 0, 0);

@@ -1,19 +1,20 @@
 
 import React, { useState } from 'react';
-import { useApp } from '../store';
+import { useApp, isOwnerOrAdminRole, isExecutiveRole } from '../store';
 import { UserRole } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface SidebarProps { activeTab: string; setActiveTab: (tab: string) => void; closeDrawer?: () => void; }
 
 const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, closeDrawer }) => {
-  const { currentUser, logout, stockRequests = [], stockTransfers = [], selectedOutletId, connectedPrinter, leaveRequests = [], brandConfig, isOnline, pendingSyncCount, isSaving, isCloudConnected, cloudError, syncToCloud } = useApp();
+  const { currentUser, logout, stockRequests = [], stockTransfers = [], selectedOutletId, connectedPrinter, leaveRequests = [], brandConfig, isOnline, pendingSyncCount, failedSyncCount, isBackgroundSyncing, isCloudConnected, cloudError, syncToCloud } = useApp();
   
   if (!currentUser || !currentUser.permissions) return <div className="h-full bg-slate-900 animate-pulse"></div>;
 
   const { permissions } = currentUser;
-  const isCashier = currentUser.role === UserRole.CASHIER;
-  const isAdmin = currentUser.role === UserRole.OWNER || currentUser.role === UserRole.MANAGER;
+  const isCashier = !isExecutiveRole(currentUser.role);
+  const isAdmin = isExecutiveRole(currentUser.role);
+  const isOwner = isOwnerOrAdminRole(currentUser.role);
   
   const pendingRequestsCount = (stockRequests || []).filter(r => (selectedOutletId === 'all' || r.outletId === selectedOutletId) && r.status === 'PENDING').length;
   const pendingLeavesCount = (leaveRequests || []).filter(l => l.status === 'PENDING').length;
@@ -45,9 +46,9 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, closeDrawer 
     ]},
     { label: 'Pengaturan', items: [
       { id: 'staff', label: 'Karyawan', icon: '👥', visible: permissions.canManageStaff, badge: (isAdmin && pendingLeavesCount > 0) ? pendingLeavesCount : null },
-      { id: 'outlets', label: 'Daftar Cabang', icon: '🏢', visible: currentUser.role === UserRole.OWNER },
+      { id: 'outlets', label: 'Daftar Cabang', icon: '🏢', visible: isOwner },
       { id: 'printer', label: 'Printer BT', icon: '🖨️', visible: true, status: connectedPrinter ? 'connected' : 'none' },
-      { id: 'maintenance', label: 'Maintenance', icon: '🛠️', visible: currentUser.role === UserRole.OWNER },
+      { id: 'maintenance', label: 'Maintenance', icon: '🛠️', visible: isOwner },
     ]}
   ];
 
@@ -95,19 +96,47 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, closeDrawer 
         <PWAInstallButton variant="sidebar" />
         <div className="flex items-center justify-between gap-2 px-3 py-2 bg-slate-800/60 rounded-xl border border-slate-800 mb-3">
           <div className="flex items-center gap-2 min-w-0">
-            <span className={`w-2 h-2 rounded-full shrink-0 ${isSaving ? 'bg-indigo-400 animate-ping' : !isOnline || pendingSyncCount > 0 ? 'bg-amber-500' : 'bg-emerald-500'}`}></span>
-            <span className={`text-[9px] font-black uppercase tracking-wider truncate ${!isOnline || pendingSyncCount > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
-              {isSaving ? 'Syncing...' : !isOnline ? `Offline${pendingSyncCount > 0 ? ` • ${pendingSyncCount}` : ''}` : pendingSyncCount > 0 ? `${pendingSyncCount} Antrean` : 'Online'}
+            <span className={`w-2 h-2 rounded-full shrink-0 ${
+              isBackgroundSyncing || (isOnline && pendingSyncCount > 0)
+                ? 'bg-indigo-400 animate-ping'
+                : !isOnline
+                ? 'bg-amber-500'
+                : failedSyncCount > 0
+                ? 'bg-rose-500'
+                : isCloudConnected
+                ? 'bg-emerald-500'
+                : 'bg-slate-400'
+            }`}></span>
+            <span className={`text-[9px] font-black uppercase tracking-wider truncate ${
+              isBackgroundSyncing || (isOnline && pendingSyncCount > 0)
+                ? 'text-indigo-300'
+                : !isOnline
+                ? 'text-amber-400'
+                : failedSyncCount > 0
+                ? 'text-rose-400'
+                : isCloudConnected
+                ? 'text-emerald-400'
+                : 'text-slate-300'
+            }`}>
+              {isBackgroundSyncing || (isOnline && pendingSyncCount > 0)
+                ? `Mengirim (${pendingSyncCount})...`
+                : !isOnline
+                ? `Offline${pendingSyncCount > 0 ? ` • ${pendingSyncCount}` : ''}`
+                : failedSyncCount > 0
+                ? `${failedSyncCount} Gagal Sync`
+                : isCloudConnected
+                ? 'Tersinkron ✓'
+                : 'Lokal'}
             </span>
           </div>
-          {isOnline && (isCloudConnected || pendingSyncCount > 0 || cloudError) && (
+          {isOnline && (isCloudConnected || pendingSyncCount > 0 || failedSyncCount > 0 || cloudError) && (
             <button
               onClick={() => syncToCloud()}
-              disabled={isSaving}
+              disabled={isBackgroundSyncing}
               title="Sinkronisasi Manual"
               className="text-[8px] font-black uppercase px-2 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-white transition-colors disabled:opacity-50 shrink-0"
             >
-              {isSaving ? '...' : 'Sync'}
+              {isBackgroundSyncing ? '...' : 'Sync'}
             </button>
           )}
         </div>
@@ -125,12 +154,12 @@ const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab, closeDrawer 
 };
 
 export const Layout: React.FC<{ children: React.ReactNode; activeTab: string; setActiveTab: (tab: string) => void }> = ({ children, activeTab, setActiveTab }) => {
-  const { outlets = [], selectedOutletId, switchOutlet, isSaving, isCloudConnected, currentUser, brandConfig, cloudError, syncToCloud, isOnline, pendingSyncCount } = useApp();
+  const { outlets = [], selectedOutletId, switchOutlet, isBackgroundSyncing, isCloudConnected, currentUser, brandConfig, cloudError, syncToCloud, isOnline, pendingSyncCount, failedSyncCount } = useApp();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   
   const assignedIds = currentUser?.assignedOutletIds || [];
-  const accessibleOutlets = currentUser?.role === UserRole.OWNER ? outlets : (outlets || []).filter(o => assignedIds.includes(o.id));
-  const isGlobalManager = currentUser?.role === UserRole.OWNER || currentUser?.role === UserRole.MANAGER;
+  const accessibleOutlets = isOwnerOrAdminRole(currentUser?.role) ? outlets : (outlets || []).filter(o => assignedIds.includes(o.id));
+  const isGlobalManager = isExecutiveRole(currentUser?.role);
 
   return (
     <div className="flex h-screen bg-white overflow-hidden font-sans select-none">
@@ -154,45 +183,47 @@ export const Layout: React.FC<{ children: React.ReactNode; activeTab: string; se
                  {selectedOutletId === 'all' ? 'Network Hub' : (accessibleOutlets || []).find(o=>o.id===selectedOutletId)?.name || 'Outlet'}
                </h1>
                <div className="flex items-center gap-2 mt-1.5 flex-wrap">
-                 <div className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border ${
-                   isSaving
-                     ? 'bg-indigo-50 border-indigo-200 text-indigo-600'
+                 <div className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border ${
+                   isBackgroundSyncing || (isOnline && pendingSyncCount > 0)
+                     ? 'bg-indigo-50 border-indigo-200 text-indigo-700'
                      : !isOnline
                      ? 'bg-amber-50 border-amber-200 text-amber-700'
-                     : pendingSyncCount > 0
-                     ? 'bg-amber-50 border-amber-200 text-amber-700'
+                     : failedSyncCount > 0
+                     ? 'bg-rose-50 border-rose-200 text-rose-700'
                      : cloudError
                      ? 'bg-rose-50 border-rose-200 text-rose-600'
                      : 'bg-emerald-50 border-emerald-200 text-emerald-700'
                  }`}>
                    <span className={`w-1.5 h-1.5 rounded-full ${
-                     isSaving
+                     isBackgroundSyncing || (isOnline && pendingSyncCount > 0)
                        ? 'bg-indigo-500 animate-pulse'
-                       : !isOnline || pendingSyncCount > 0
+                       : !isOnline
                        ? 'bg-amber-500 animate-pulse'
-                       : cloudError
+                       : failedSyncCount > 0 || cloudError
                        ? 'bg-rose-500'
                        : 'bg-emerald-500'
                    }`}></span>
                    <span className="text-[8px] font-black uppercase tracking-wider">
-                     {isSaving
-                       ? 'Syncing...'
+                     {isBackgroundSyncing || (isOnline && pendingSyncCount > 0)
+                       ? `Tersimpan Lokal • Mengirim ke Cloud (${pendingSyncCount} antrean)...`
                        : !isOnline
-                       ? `Offline Mode${pendingSyncCount > 0 ? ` - ${pendingSyncCount} antrean belum tersinkron` : ''}`
-                       : pendingSyncCount > 0
-                       ? `${pendingSyncCount} antrean belum tersinkron`
+                       ? `Offline • Tersimpan Lokal${pendingSyncCount > 0 ? ` (${pendingSyncCount} antrean)` : ''}`
+                       : failedSyncCount > 0
+                       ? `Tersimpan Lokal • ${failedSyncCount} Error Sync`
+                       : isCloudConnected
+                       ? 'Tersinkron ✓'
                        : cloudError
-                       ? 'Sync Gagal'
-                       : 'Online'}
+                       ? 'Tersimpan Lokal • Cloud Error'
+                       : 'Tersimpan Lokal'}
                    </span>
                  </div>
-                 {isOnline && (pendingSyncCount > 0 || cloudError || isCloudConnected) && (
+                 {isOnline && (pendingSyncCount > 0 || failedSyncCount > 0 || cloudError || isCloudConnected) && (
                    <button
                      onClick={() => syncToCloud()}
-                     disabled={isSaving}
+                     disabled={isBackgroundSyncing}
                      className="text-[8px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full bg-slate-900 text-white hover:bg-slate-700 transition-colors disabled:opacity-50"
                    >
-                     {isSaving ? 'Syncing...' : pendingSyncCount > 0 || cloudError ? 'Sync Sekarang' : 'Sync'}
+                     {isBackgroundSyncing ? 'Mengirim...' : pendingSyncCount > 0 || failedSyncCount > 0 || cloudError ? 'Sync Sekarang' : 'Sync'}
                    </button>
                  )}
                </div>
