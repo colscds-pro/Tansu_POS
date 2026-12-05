@@ -95,8 +95,10 @@ export const Attendance: React.FC<AttendanceProps> = ({ setActiveTab }) => {
 
   const hasFinishedToday = useMemo(() => {
     return myAttendanceRecords.some(a => {
-       const recordDate = typeof a.date === 'string' ? a.date : new Date(a.date).toLocaleDateString('en-CA');
-       return recordDate === todayStr && a.clockOut;
+       const recordDate = typeof a.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(a.date)
+         ? a.date
+         : new Date(a.clockIn).toLocaleDateString('en-CA');
+       return recordDate === todayStr && Boolean(a.clockOut);
     });
   }, [myAttendanceRecords, todayStr]);
 
@@ -251,10 +253,20 @@ export const Attendance: React.FC<AttendanceProps> = ({ setActiveTab }) => {
                 </div>
 
                 {hasFinishedToday && !myActiveAttendance ? (
-                   <div className="animate-in zoom-in duration-500 py-4">
-                      <div className="w-20 h-20 bg-emerald-500/20 rounded-[32px] flex items-center justify-center mx-auto mb-6 border border-emerald-400/20 shadow-inner"><span className="text-4xl">✅</span></div>
-                      <h4 className="text-2xl font-black text-white uppercase tracking-tighter mb-2">Tugas Selesai</h4>
-                      <p className="text-[10px] font-bold text-emerald-400 uppercase tracking-[0.2em]">Data shift telah diarsipkan ✓</p>
+                   <div className="animate-in zoom-in duration-500 py-4 space-y-5">
+                      <div>
+                        <div className="w-20 h-20 bg-emerald-500/20 rounded-[32px] flex items-center justify-center mx-auto mb-6 border border-emerald-400/20 shadow-inner"><span className="text-4xl">✅</span></div>
+                        <h4 className="text-2xl font-black text-white uppercase tracking-tighter mb-2">Tugas Selesai</h4>
+                        <p className="text-[10px] font-bold text-emerald-400 uppercase tracking-[0.2em]">Data shift telah diarsipkan ✓</p>
+                      </div>
+                      {setActiveTab && (
+                        <button
+                          onClick={() => setActiveTab('closing')}
+                          className="mx-auto px-6 py-3 bg-white/10 hover:bg-white/20 text-white border border-white/15 rounded-2xl font-black text-[9px] uppercase tracking-[0.2em] transition-all active:scale-95"
+                        >
+                          Lihat Arsip Audit Tutup Buku 📄
+                        </button>
+                      )}
                    </div>
                 ) : (
                   <>

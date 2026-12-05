@@ -101,7 +101,7 @@ interface CloneSetupResult {
 }
 
 interface AppActions {
-  login: (username: string, password?: string) => Promise<{ success: boolean; message?: string }>; logout: () => void; clearSession: () => void; switchOutlet: (id: string) => void; addToCart: (product: Product) => void; removeFromCart: (productId: string) => void; updateCartQuantity: (productId: string, delta: number) => void; clearCart: () => void; checkout: (paymentMethod: PaymentMethod, redeemPoints?: number, membershipDiscount?: number, bulkDiscount?: number) => Promise<void>; addStaff: (member: StaffMember) => Promise<void>; updateStaff: (member: StaffMember) => Promise<void>; deleteStaff: (id: string) => Promise<void>; clockIn: (lat?: number, lng?: number, notes?: string) => Promise<{ success: boolean; message?: string; code?: string; unclosedShift?: Attendance }>; clockOut: () => Promise<void>; forceCloseShift: (attendanceId: string) => Promise<{ success: boolean; message: string }>; approveAndClosePreviousShift: (attendanceId: string, approvalSecret: string) => Promise<{ success: boolean; message: string; approverName?: string }>; getUnclosedPreviousShift: (staffId?: string) => Attendance | undefined; submitLeave: (leave: any) => Promise<void>; updateLeaveStatus: (id: string, status: 'APPROVED' | 'REJECTED') => Promise<void>; addProduct: (product: Product, options?: { syncMasterToAllBranches?: boolean }) => Promise<void>; updateProduct: (product: Product, options?: { syncMasterToAllBranches?: boolean; newlyEnabledOutletIds?: string[] }) => Promise<void>; deleteProduct: (id: string) => Promise<void>; addInventoryItem: (item: any, outletIds?: string[]) => Promise<void>; updateInventoryItem: (item: InventoryItem, options?: { additionalOutletIds?: string[]; syncToAllBranches?: boolean; originalName?: string }) => Promise<void>; deleteInventoryItem: (id: string) => Promise<void>; performClosing: (actualCash: number, notes: string, openingBalance: number, shiftName: string) => Promise<void>; addPurchase: (purchase: { inventoryItemId: string; quantity: number; unitPrice: number; requestId?: string }) => Promise<void>; selectCustomer: (id: string | null) => void; addCustomer: (customer: any) => Promise<void>; updateCustomer: (customer: Customer) => Promise<void>; deleteCustomer: (id: string) => Promise<void>; addOutlet: (outlet: Outlet) => Promise<void>; updateOutlet: (outlet: Outlet) => Promise<void>; deleteOutlet: (id: string) => Promise<void>; setConnectedPrinter: (device: any) => void; processProduction: (data: { resultItemId: string; resultQuantity: number; components: { inventoryItemId: string; quantity: number }[] }) => Promise<void>; addWIPRecipe: (recipe: Omit<WIPRecipe, 'id'>) => Promise<void>; updateWIPRecipe: (recipe: WIPRecipe) => Promise<void>; deleteWIPRecipe: (id: string) => Promise<void>; transferStock: (from: string, to: string, item: string, qty: number) => Promise<void>; respondToTransfer: (id: string, status: 'ACCEPTED' | 'REJECTED') => Promise<void>; addMembershipTier: (tier: any) => Promise<void>; updateMembershipTier: (tier: any) => Promise<void>; deleteMembershipTier: (id: string) => Promise<void>; addBulkDiscount: (rule: any) => Promise<void>; updateBulkDiscount: (rule: any) => Promise<void>; deleteBulkDiscount: (id: string) => Promise<void>; saveSimulation: (sim: MenuSimulation) => Promise<void>; deleteSimulation: (id: string) => Promise<void>; updateLoyaltyConfig: (config: LoyaltyConfig) => Promise<void>; updateBrandConfig: (config: BrandConfig) => Promise<void>; resetOutletData: (outletId: string) => Promise<void>; voidTransaction: (txId: string) => Promise<void>; fetchFromCloud: () => Promise<void>; cloneOutletSetup: (fromOutletId: string, toOutletId: string) => Promise<CloneSetupResult>; resetGlobalData: () => Promise<void>; resetAttendanceLogs: () => Promise<void>; syncToCloud: () => Promise<void>; retrySyncItem: (queueItemId: string) => void; retryAllFailedSyncItems: () => void; dismissSyncItem: (queueItemId: string) => void; exportTableToCSV: (table: string) => void; importCSVToTable: (table: string, csv: string) => Promise<boolean>; addExpense: (expense: any) => Promise<void>; updateExpense: (id: string, d: Partial<Expense>) => Promise<void>; deleteExpense: (id: string) => Promise<void>; addExpenseType: (name: string) => Promise<void>; updateExpenseType: (id: string, name: string) => Promise<void>; deleteExpenseType: (id: string) => Promise<void>; addCategory: (name: string) => Promise<void>; updateCategory: (id: string, name: string) => Promise<void>; deleteCategory: (id: string) => Promise<void>; reorderCategories: (newList: Category[]) => Promise<void>;
+  login: (username: string, password?: string) => Promise<{ success: boolean; message?: string }>; logout: () => void; clearSession: () => void; switchOutlet: (id: string) => void; addToCart: (product: Product) => void; removeFromCart: (productId: string) => void; updateCartQuantity: (productId: string, delta: number) => void; clearCart: () => void; checkout: (paymentMethod: PaymentMethod, redeemPoints?: number, membershipDiscount?: number, bulkDiscount?: number) => Promise<void>; addStaff: (member: StaffMember) => Promise<void>; updateStaff: (member: StaffMember) => Promise<void>; deleteStaff: (id: string) => Promise<void>; clockIn: (lat?: number, lng?: number, notes?: string) => Promise<{ success: boolean; message?: string; code?: string; unclosedShift?: Attendance }>; clockOut: (closingInfo?: { actualCash?: number; notes?: string }) => Promise<void>; forceCloseShift: (attendanceId: string) => Promise<{ success: boolean; message: string }>; approveAndClosePreviousShift: (attendanceId: string, approvalSecret: string) => Promise<{ success: boolean; message: string; approverName?: string }>; getUnclosedPreviousShift: (staffId?: string) => Attendance | undefined; submitLeave: (leave: any) => Promise<void>; updateLeaveStatus: (id: string, status: 'APPROVED' | 'REJECTED') => Promise<void>; addProduct: (product: Product, options?: { syncMasterToAllBranches?: boolean }) => Promise<void>; updateProduct: (product: Product, options?: { syncMasterToAllBranches?: boolean; newlyEnabledOutletIds?: string[] }) => Promise<void>; deleteProduct: (id: string) => Promise<void>; addInventoryItem: (item: any, outletIds?: string[]) => Promise<void>; updateInventoryItem: (item: InventoryItem, options?: { additionalOutletIds?: string[]; syncToAllBranches?: boolean; originalName?: string }) => Promise<void>; deleteInventoryItem: (id: string) => Promise<void>; performClosing: (actualCash: number, notes: string, openingBalance: number, shiftName: string) => Promise<void>; addPurchase: (purchase: { inventoryItemId: string; quantity: number; unitPrice: number; requestId?: string }) => Promise<void>; selectCustomer: (id: string | null) => void; addCustomer: (customer: any) => Promise<void>; updateCustomer: (customer: Customer) => Promise<void>; deleteCustomer: (id: string) => Promise<void>; addOutlet: (outlet: Outlet) => Promise<void>; updateOutlet: (outlet: Outlet) => Promise<void>; deleteOutlet: (id: string) => Promise<void>; setConnectedPrinter: (device: any) => void; processProduction: (data: { resultItemId: string; resultQuantity: number; components: { inventoryItemId: string; quantity: number }[] }) => Promise<void>; addWIPRecipe: (recipe: Omit<WIPRecipe, 'id'>) => Promise<void>; updateWIPRecipe: (recipe: WIPRecipe) => Promise<void>; deleteWIPRecipe: (id: string) => Promise<void>; transferStock: (from: string, to: string, item: string, qty: number) => Promise<void>; respondToTransfer: (id: string, status: 'ACCEPTED' | 'REJECTED') => Promise<void>; addMembershipTier: (tier: any) => Promise<void>; updateMembershipTier: (tier: any) => Promise<void>; deleteMembershipTier: (id: string) => Promise<void>; addBulkDiscount: (rule: any) => Promise<void>; updateBulkDiscount: (rule: any) => Promise<void>; deleteBulkDiscount: (id: string) => Promise<void>; saveSimulation: (sim: MenuSimulation) => Promise<void>; deleteSimulation: (id: string) => Promise<void>; updateLoyaltyConfig: (config: LoyaltyConfig) => Promise<void>; updateBrandConfig: (config: BrandConfig) => Promise<void>; resetOutletData: (outletId: string) => Promise<void>; voidTransaction: (txId: string) => Promise<void>; fetchFromCloud: () => Promise<void>; cloneOutletSetup: (fromOutletId: string, toOutletId: string) => Promise<CloneSetupResult>; resetGlobalData: () => Promise<void>; resetAttendanceLogs: () => Promise<void>; syncToCloud: () => Promise<void>; retrySyncItem: (queueItemId: string) => void; retryAllFailedSyncItems: () => void; dismissSyncItem: (queueItemId: string) => void; exportTableToCSV: (table: string) => void; importCSVToTable: (table: string, csv: string) => Promise<boolean>; addExpense: (expense: any) => Promise<void>; updateExpense: (id: string, d: Partial<Expense>) => Promise<void>; deleteExpense: (id: string) => Promise<void>; addExpenseType: (name: string) => Promise<void>; updateExpenseType: (id: string, name: string) => Promise<void>; deleteExpenseType: (id: string) => Promise<void>; addCategory: (name: string) => Promise<void>; updateCategory: (id: string, name: string) => Promise<void>; deleteCategory: (id: string) => Promise<void>; reorderCategories: (newList: Category[]) => Promise<void>;
   saveCloudConfig: (url: string, key: string) => void;
 }
 
@@ -1073,23 +1073,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       executeOrQueue({ table: 'attendance', operation: 'insert', payload });
       return { success: true };
     },
-    clockOut: async () => {
+    clockOut: async (closingInfo) => {
       if (!currentUser) return;
       const now = new Date();
-      const activeShift = [...(attendance || [])]
-        .filter(a => a.staffId === currentUser.id && !a.clockOut)
-        .sort((a, b) => new Date(b.clockIn).getTime() - new Date(a.clockIn).getTime())[0];
-      if (activeShift) {
-         const nextAttendance = (attendance || []).map(a => a.id === activeShift.id ? { ...a, clockOut: now } : a);
-         setAttendance(nextAttendance);
-         saveToCache('attendance', nextAttendance);
-         executeOrQueue({
-           table: 'attendance',
-           operation: 'update',
-           payload: { clockOut: now.toISOString() },
-           matchColumn: 'id',
-           matchValue: activeShift.id
-         });
+      const openShifts = (attendance || []).filter(a => a.staffId === currentUser.id && !a.clockOut);
+      if (openShifts.length === 0) return;
+
+      const closingTagParts: string[] = [];
+      if (closingInfo?.actualCash !== undefined) {
+        closingTagParts.push(`Kas Laci: Rp ${(closingInfo.actualCash ?? 0).toLocaleString('id-ID')}`);
+      }
+      if (closingInfo?.notes && closingInfo.notes.trim()) {
+        closingTagParts.push(closingInfo.notes.trim());
+      }
+      const closingTag = closingTagParts.length > 0 ? `Tutup Shift (${closingTagParts.join(' • ')})` : '';
+
+      const closedIds = new Set(openShifts.map(s => s.id));
+      const queuedUpdates: { id: string; notes?: string }[] = [];
+
+      const nextAttendance = (attendance || []).map(a => {
+        if (!closedIds.has(a.id)) return a;
+        const mergedNotes = closingTag
+          ? (a.notes ? `${a.notes} | ${closingTag}` : closingTag)
+          : a.notes;
+        queuedUpdates.push({ id: a.id, notes: mergedNotes });
+        return {
+          ...a,
+          clockOut: now,
+          ...(mergedNotes !== undefined ? { notes: mergedNotes } : {})
+        };
+      });
+
+      setAttendance(nextAttendance);
+      saveToCache('attendance', nextAttendance);
+
+      for (const rec of queuedUpdates) {
+        executeOrQueue({
+          table: 'attendance',
+          operation: 'update',
+          payload: {
+            clockOut: now.toISOString(),
+            ...(rec.notes !== undefined ? { notes: rec.notes } : {})
+          },
+          matchColumn: 'id',
+          matchValue: rec.id
+        });
       }
     },
     forceCloseShift: async (attendanceId) => {
@@ -1227,7 +1255,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
        setDailyClosings(nextClosings);
        saveToCache('daily_closings', nextClosings);
        executeOrQueue({ table: 'daily_closings', operation: 'insert', payload: closingPayload });
-       actions.clockOut();
+       actions.clockOut({ actualCash, notes });
     },
     resetAttendanceLogs: async () => {
       setAttendance([]);

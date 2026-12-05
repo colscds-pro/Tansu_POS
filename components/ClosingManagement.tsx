@@ -1,10 +1,16 @@
 
 import React, { useState, useMemo, useRef } from 'react';
 import { useApp, isExecutiveRole } from '../store';
-import { OrderStatus, PaymentMethod, UserRole, InventoryItemType } from '../types';
+import { OrderStatus, PaymentMethod } from '../types';
+import { INITIAL_STAFF } from '../constants';
 import html2canvas from 'html2canvas';
 
-export const ClosingManagement: React.FC = () => {
+interface ClosingManagementProps {
+  setActiveTab?: (tab: string) => void;
+  onShiftClosed?: (message: string) => void;
+}
+
+export const ClosingManagement: React.FC<ClosingManagementProps> = ({ setActiveTab, onShiftClosed }) => {
   const { 
     transactions, expenses, dailyClosings, performClosing, 
     currentUser, selectedOutletId, outlets, staff, isSaving, logout,
@@ -42,8 +48,12 @@ export const ClosingManagement: React.FC = () => {
   }, []);
 
   const myClosing = useMemo(() => 
-    dailyClosings.find(c => c.staffId === currentUser?.id && new Date(c.timestamp).toLocaleDateString('en-CA') === todayStr),
-    [dailyClosings, currentUser, todayStr]
+    dailyClosings.find(c =>
+      c.outletId === selectedOutletId &&
+      c.staffId === currentUser?.id &&
+      new Date(c.timestamp).toLocaleDateString('en-CA') === todayStr
+    ),
+    [dailyClosings, selectedOutletId, currentUser, todayStr]
   );
 
   const calc = useMemo(() => {
@@ -109,9 +119,50 @@ export const ClosingManagement: React.FC = () => {
     };
   }, [transactions, expenses, dailyClosings, selectedOutletId, currentUser, actualCash, shiftName, todayStr, shiftTimeRange, inventory, productionRecords, purchases, expenseTypes]);
 
-  const handleExecute = async (overrider?: string) => {
-    await performClosing(actualCash, overrider ? `${notes} (Disetujui oleh: ${overrider})` : notes, calc.opening, shiftName);
-    setShowConfirm(false); setShowApproval(false);
+  const handleExecute = (overrider?: string) => {
+    const finalNotes = overrider
+      ? (notes.trim() ? `${notes.trim()} (Disetujui oleh: ${overrider})` : `Disetujui oleh: ${overrider}`)
+      : notes.trim();
+    performClosing(actualCash, finalNotes, calc.opening, shiftName);
+    setShowConfirm(false);
+    setShowApproval(false);
+    setActualCash(0);
+    setNotes('');
+    setAuth({ u: '', p: '' });
+    setError('');
+    onShiftClosed?.('Shift Berhasil Ditutup ✓');
+    setActiveTab?.('attendance');
+  };
+
+  const handleVerifyApproval = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    const secret = auth.p.trim();
+    const uname = auth.u.trim().toLowerCase();
+    if (!secret) {
+      setError('Masukkan PIN / Password Pemilik atau Manager.');
+      return;
+    }
+
+    const mergedStaff = [...(staff || [])];
+    INITIAL_STAFF.forEach(init => {
+      if (!mergedStaff.some(s => s.id === init.id || s.username === init.username)) {
+        mergedStaff.push(init);
+      }
+    });
+
+    const approver = mergedStaff.find(s => {
+      if (s.status === 'INACTIVE' || !isExecutiveRole(s.role)) return false;
+      if (uname && s.username.toLowerCase() !== uname) return false;
+      return s.password === secret;
+    });
+
+    if (!approver) {
+      setError('PIN / Password Pemilik atau Manager tidak valid!');
+      return;
+    }
+
+    handleExecute(`${approver.role}: ${approver.name}`);
   };
 
   const handleExportReport = async () => {
@@ -233,11 +284,16 @@ export const ClosingManagement: React.FC = () => {
               </div>
            </div>
 
-           <div className="flex gap-2 shrink-0">
-              <button onClick={handleExportReport} className="flex-1 py-4 bg-white border-2 border-slate-200 text-slate-600 rounded-2xl font-black text-[10px] uppercase shadow-md active:scale-95 transition-all flex items-center justify-center gap-2">
+           <div className="flex flex-wrap gap-2 shrink-0">
+              {setActiveTab && (
+                <button onClick={() => setActiveTab('attendance')} className="flex-1 min-w-[140px] py-4 bg-emerald-600 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest shadow-lg active:scale-95 transition-all">
+                   ← KE PORTAL
+                </button>
+              )}
+              <button onClick={handleExportReport} className="flex-1 min-w-[140px] py-4 bg-white border-2 border-slate-200 text-slate-600 rounded-2xl font-black text-[10px] uppercase shadow-md active:scale-95 transition-all flex items-center justify-center gap-2">
                  <span>💾</span> SIMPAN ARSIP AUDIT
               </button>
-              <button onClick={logout} className="flex-1 py-4 bg-slate-900 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest shadow-xl active:scale-95 transition-all">
+              <button onClick={logout} className="flex-1 min-w-[140px] py-4 bg-slate-900 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest shadow-xl active:scale-95 transition-all">
                  KELUAR POS ➔
               </button>
            </div>
@@ -317,15 +373,171 @@ export const ClosingManagement: React.FC = () => {
 
          <div className="mt-4 shrink-0 space-y-2 pb-safe">
             <button 
-               disabled={isSaving || actualCash <= 0}
-               onClick={() => { if (isEarly || (calc.diff !== 0 && actualCash > 0)) setShowApproval(true); else setShowConfirm(true); }}
-               className={`w-full py-5 rounded-2xl font-black text-[11px] uppercase tracking-[0.3em] shadow-xl transition-all active:scale-95 border-b-4 ${isEarly ? 'bg-rose-600 border-rose-800 text-white' : 'bg-slate-900 border-slate-700 text-white hover:bg-slate-800'}`}
-               style={!isEarly && actualCash > 0 ? { backgroundColor: brandConfig.primaryColor } : {}}
+               disabled={isSaving || actualCash < 0}
+               onClick={() => {
+                 setError('');
+                 const needsExecutiveApproval = !isExecutiveRole(currentUser?.role) && (isEarly || calc.diff !== 0);
+                 if (needsExecutiveApproval) {
+                   setShowApproval(true);
+                 } else {
+                   setShowConfirm(true);
+                 }
+               }}
+               className={`w-full py-5 rounded-2xl font-black text-[11px] uppercase tracking-[0.3em] shadow-xl transition-all active:scale-95 border-b-4 disabled:opacity-40 ${isEarly ? 'bg-rose-600 border-rose-800 text-white' : 'bg-slate-900 border-slate-700 text-white hover:bg-slate-800'}`}
+               style={!isEarly ? { backgroundColor: brandConfig.primaryColor } : {}}
             >
                {isSaving ? 'MEMPROSES...' : 'TUTUP SHIFT SEKARANG 🏁'}
             </button>
          </div>
       </div>
+
+      {showConfirm && (
+        <div className="fixed inset-0 z-[260] bg-slate-900/85 backdrop-blur-md flex items-end md:items-center justify-center p-0 md:p-4">
+          <div className="bg-white rounded-t-[36px] md:rounded-[40px] w-full max-w-md p-6 md:p-8 shadow-2xl animate-in slide-in-from-bottom-10 space-y-6">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[9px] font-black text-indigo-600 uppercase tracking-widest">Konfirmasi Tutup Buku</p>
+                <h3 className="text-lg font-black text-slate-900 uppercase tracking-tighter mt-0.5">
+                  Tutup Shift Sekarang?
+                </h3>
+              </div>
+              <button
+                onClick={() => setShowConfirm(false)}
+                className="w-9 h-9 bg-slate-100 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-200 text-sm shrink-0"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="bg-slate-50 border border-slate-100 rounded-3xl p-5 space-y-2.5 text-xs">
+              <div className="flex justify-between">
+                <span className="font-bold text-slate-400 uppercase text-[10px]">Cabang</span>
+                <span className="font-black text-slate-800 uppercase">{activeOutlet?.name || selectedOutletId}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="font-bold text-slate-400 uppercase text-[10px]">Shift</span>
+                <span className="font-black text-slate-800 uppercase">{shiftName}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="font-bold text-slate-400 uppercase text-[10px]">Ekspektasi Kas</span>
+                <span className="font-mono font-black text-slate-800">Rp {(calc.expected ?? 0).toLocaleString()}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="font-bold text-slate-400 uppercase text-[10px]">Uang Fisik di Laci</span>
+                <span className="font-mono font-black text-indigo-600">Rp {(actualCash ?? 0).toLocaleString()}</span>
+              </div>
+              <div className="flex justify-between pt-2 border-t border-slate-200">
+                <span className="font-bold text-slate-500 uppercase text-[10px]">Selisih</span>
+                <span className={`font-mono font-black ${(calc.diff ?? 0) === 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                  {(calc.diff ?? 0) === 0 ? 'MATCH ✓' : `Rp ${(calc.diff ?? 0).toLocaleString()}`}
+                </span>
+              </div>
+              {notes.trim() && (
+                <div className="pt-2 border-t border-slate-200">
+                  <p className="font-bold text-slate-400 uppercase text-[9px]">Catatan</p>
+                  <p className="text-[11px] font-bold text-slate-700 mt-0.5">{notes}</p>
+                </div>
+              )}
+            </div>
+
+            <div className="flex gap-3 pb-safe">
+              <button
+                type="button"
+                onClick={() => setShowConfirm(false)}
+                className="flex-1 py-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-2xl font-black text-[10px] uppercase tracking-widest active:scale-95 transition-all"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExecute()}
+                className="flex-1 py-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest shadow-xl active:scale-95 transition-all"
+              >
+                Ya, Tutup Shift ✓
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showApproval && (
+        <div className="fixed inset-0 z-[260] bg-slate-900/90 backdrop-blur-md flex items-end md:items-center justify-center p-0 md:p-4">
+          <form onSubmit={handleVerifyApproval} className="bg-white rounded-t-[36px] md:rounded-[40px] w-full max-w-md p-6 md:p-8 shadow-2xl animate-in slide-in-from-bottom-10 space-y-5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center text-xl shrink-0">
+                  🔐
+                </div>
+                <div>
+                  <p className="text-[9px] font-black text-rose-600 uppercase tracking-widest">Approval Diperlukan</p>
+                  <h3 className="text-base font-black text-slate-900 uppercase tracking-tighter">
+                    Otorisasi Pemilik / Manager
+                  </h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => { setShowApproval(false); setError(''); }}
+                className="w-9 h-9 bg-slate-100 rounded-full flex items-center justify-center text-slate-400 hover:bg-slate-200 text-sm shrink-0"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-4 bg-rose-50 border border-rose-200 rounded-2xl space-y-1 text-[11px] font-bold text-rose-700">
+              {isEarly && <p>• Penutupan dilakukan sebelum jam selesai shift ({currentUser?.shiftEndTime || '18:00'}).</p>}
+              {calc.diff !== 0 && <p>• Terdapat selisih uang laci sebesar Rp {(calc.diff ?? 0).toLocaleString()}.</p>}
+              <p className="text-[10px] text-rose-600/80 pt-1">Masukkan PIN / Password Pemilik atau Manager untuk menyetujui tutup shift.</p>
+            </div>
+
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <label className="text-[9px] font-black text-slate-400 uppercase tracking-widest ml-1">Username Atasan (Opsional)</label>
+                <input
+                  type="text"
+                  value={auth.u}
+                  onChange={e => setAuth({ ...auth, u: e.target.value })}
+                  placeholder="Kosongkan jika langsung pakai PIN / Password"
+                  className="w-full p-3.5 bg-slate-50 border-2 border-slate-100 rounded-2xl text-xs font-bold text-slate-900 outline-none focus:border-indigo-500"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-[9px] font-black text-slate-700 uppercase tracking-widest ml-1">PIN / Password Pemilik atau Manager</label>
+                <input
+                  type="password"
+                  autoFocus
+                  value={auth.p}
+                  onChange={e => { setAuth({ ...auth, p: e.target.value }); if (error) setError(''); }}
+                  placeholder="Masukkan PIN / Password..."
+                  className="w-full p-4 bg-slate-50 border-2 border-slate-200 rounded-2xl text-sm font-black tracking-widest text-slate-900 outline-none focus:border-indigo-500"
+                />
+              </div>
+            </div>
+
+            {error && (
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-[10px] font-black text-rose-600 text-center">
+                {error}
+              </div>
+            )}
+
+            <div className="flex gap-3 pb-safe">
+              <button
+                type="button"
+                onClick={() => { setShowApproval(false); setError(''); }}
+                className="flex-1 py-4 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-2xl font-black text-[10px] uppercase tracking-widest active:scale-95 transition-all"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                className="flex-1 py-4 bg-rose-600 hover:bg-rose-700 text-white rounded-2xl font-black text-[10px] uppercase tracking-widest shadow-xl active:scale-95 transition-all"
+              >
+                Approve &amp; Tutup Shift ✓
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };

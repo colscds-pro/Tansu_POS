@@ -62,7 +62,15 @@ const MainApp: React.FC = () => {
       case 'menu': return <MenuManagement />;
       case 'categories': return <CategoryManagement />;
       case 'expenses': return <ExpenseManagement />;
-      case 'closing': return <ClosingManagement />;
+      case 'closing': return (
+        <ClosingManagement
+          setActiveTab={setActiveTab}
+          onShiftClosed={(msg) => {
+            setApprovalToast(msg);
+            setTimeout(() => setApprovalToast(null), 5000);
+          }}
+        />
+      );
       case 'reports': return <Reports />;
       case 'staff': return <StaffManagement />;
       case 'outlets': return <OutletManagement />;
